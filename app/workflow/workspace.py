@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from dataclasses import asdict
 from pathlib import Path
 from threading import RLock
@@ -25,8 +26,19 @@ def read_run(path):
     return data
 
 
+def solve_frozen(run_path: Path, version: str, sha256: str) -> dict:
+    """Check the identity of the bytes that the shared Python solver will play."""
+    if not re.fullmatch(r"v00[1-3]", version):
+        raise ValueError("Unknown draft version.")
+    raw = (run_path / "drafts" / f"{version}.json").read_bytes()
+    if hashlib.sha256(raw).hexdigest() != sha256:
+        raise ValueError("Draft digest mismatch.")
+    report = solve(Grid(tuple(json.loads(raw)["rows"])))
+    return {"run_id": run_path.name, "version": version, "sha256": sha256, **asdict(report)}
+
+
 class Workspace:
-    def __init__(self, root: Path, request: str, mode: str):
+    def __init__(self, root: Path, request: str, mode: str, reviewed: bool = False):
         self.path = root / uuid4().hex
         self.path.mkdir(parents=True)
         for folder in ("drafts", "reports", "scratch"):
@@ -37,7 +49,7 @@ class Workspace:
         self.lock = RLock()
         (self.path / "events.jsonl").touch()
         write_json(self.path / "request.json", {
-            "run_id": self.path.name, "request": request, "mode": mode,
+            "run_id": self.path.name, "request": request, "mode": mode, "reviewed": reviewed,
         })
 
     def snapshot(self):
@@ -76,17 +88,23 @@ class Workspace:
         with self.lock:
             if not self.pending or version != self.pending["version"]:
                 raise ValueError("Call solve_level with the pending draft version.")
-            raw = (self.path / "drafts" / f"{version}.json").read_bytes()
-            if hashlib.sha256(raw).hexdigest() != self.pending["sha256"]:
-                raise RuntimeError("Draft digest changed before playtest.")
-            result = solve(Grid(tuple(json.loads(raw)["rows"])))
-            evidence = {**self.pending, **asdict(result)}
+            evidence = solve_frozen(self.path, **self.pending)
+            return self.finish_playtest(evidence)
+
+    def finish_playtest(self, evidence, task_id=None):
+        with self.lock:
+            if (not self.pending or evidence["run_id"] != self.path.name
+                    or any(evidence[key] != value for key, value in self.pending.items())):
+                raise ValueError("Solver result does not match the pending draft.")
+            version = evidence["version"]
             write_json(self.path / "reports" / f"{version}.json", evidence)
-            self.record("solve_level", arguments={"version": version}, result=evidence)
+            if task_id is None:
+                self.record("solve_level", arguments={"version": version}, result=evidence)
             self.pending = None
-            if result.exit_reachable and not result.keyless_exit_reachable:
+            if evidence["exit_reachable"] and not evidence["keyless_exit_reachable"]:
                 self.status = "tested_candidate"
             elif self.attempt == 3:
                 self.status = "revision_limit"
-            self.record("revise" if self.status == "running" else self.status, version=version)
+            self.record("revise" if self.status == "running" else self.status, version=version,
+                        sha256=evidence["sha256"], task_id=task_id)
             return {**evidence, "next_action": self.status if self.status != "running" else "revise"}

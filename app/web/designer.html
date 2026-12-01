@@ -19,6 +19,8 @@
         <label for="request">Puzzle request</label>
         <textarea id="request" required maxlength="4000" rows="4" readonly>Make a maze where I must collect the key before reaching the exit.</textarea>
         <p class="muted" id="hint">The demo reproduces the bottom-row bypass and its repair.</p>
+        <label class="option"><input id="reviewed" type="checkbox">Retrieve rules and delegate review</label>
+        <p class="muted">Uses the local rulebook, A2A reviewer and MCP tools. Rule search calls OpenAI for a query embedding.</p>
         <button class="primary" id="start">Start run</button>
         <p role="alert" id="error"></p>
       </form>

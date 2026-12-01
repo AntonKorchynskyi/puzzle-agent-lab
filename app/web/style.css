@@ -124,6 +124,9 @@ dialog p { margin: 15px 0; }
 .design-form label { display: block; font-weight: 650; margin: 16px 0 5px; }
 .design-form select, .design-form textarea { width: 100%; font: inherit; background: white; border: 1px solid var(--line); border-radius: 5px; padding: 9px; }
 .design-form textarea { resize: vertical; }
+.design-form label.option { display: flex; gap: 9px; align-items: flex-start; font-weight: 600; margin-top: 18px; }
+.design-form .option input { width: 17px; height: 17px; margin: 3px 0 0; flex: none; accent-color: var(--ink); }
+.design-form .option + .muted { margin-top: 4px; padding-left: 26px; }
 .design-form .primary { margin-top: 15px; }
 #error { color: #883811; }
 .inspector #status { text-align: left; margin: 12px 0; color: var(--ink); }
