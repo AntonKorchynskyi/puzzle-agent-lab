@@ -10,15 +10,18 @@ class MissingAPIKey(ValueError):
     pass
 
 
+def setting(name: str, default=None):
+    return os.getenv(name) or dotenv_values(ROOT / ".env", interpolate=False).get(name) or default
+
+
 def live_model():
     from deepagents.profiles import GeneralPurposeSubagentProfile, HarnessProfile, register_harness_profile
     from langchain_openai import ChatOpenAI
 
-    config = dotenv_values(ROOT / ".env", interpolate=False)
-    key = os.getenv("OPENAI_KEY") or config.get("OPENAI_KEY")
+    key = setting("OPENAI_KEY")
     if not key or not key.strip():
         raise MissingAPIKey("Set OPENAI_KEY in the project's .env file to run the live designer.")
-    name = os.getenv("OPENAI_CHAT_MODEL") or config.get("OPENAI_CHAT_MODEL") or "gpt-4.1-mini"
+    name = setting("OPENAI_CHAT_MODEL", "gpt-4.1-mini")
     # Step 2 delegates only to local tools. Deep Agents otherwise adds a default subagent.
     register_harness_profile(f"openai:{name}", HarnessProfile(
         general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),

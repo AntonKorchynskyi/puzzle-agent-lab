@@ -70,6 +70,7 @@ def solve_fixture(fixture_id: str) -> Report:
 class DesignRequest(BaseModel):
     request: str = Field(min_length=1, max_length=4000)
     mode: Literal["live", "scripted"]
+    reviewed: bool = False
 
 
 @app.get("/designer")
@@ -84,11 +85,11 @@ def start_run(body: DesignRequest, tasks: BackgroundTasks):
     if not body.request.strip():
         raise HTTPException(422, "Describe the puzzle you want to design.")
     try:
-        model = live_model() if body.mode == "live" else scripted_model()
+        model = live_model() if body.mode == "live" else scripted_model(reviewed=body.reviewed, request=body.request.strip())
     except MissingAPIKey as error:
         raise HTTPException(422, str(error)) from error
-    run = Workspace(ROOT / "workspaces", body.request.strip(), body.mode)
-    tasks.add_task(run_designer, run, model)
+    run = Workspace(ROOT / "workspaces", body.request.strip(), body.mode, body.reviewed)
+    tasks.add_task(run_designer, run, model, reviewed=body.reviewed)
     return {"run_id": run.path.name}
 
 

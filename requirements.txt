@@ -3,3 +3,6 @@ uvicorn==0.55.0
 deepagents==0.7.43
 langchain-openai==1.8.5
 python-dotenv==1.2.4
+mcp==1.30.0
+a2a-sdk[http-server]==0.3.26
+psycopg[binary]==3.3.9

@@ -1,6 +1,6 @@
 # Five steps to a working Puzzle Agent Lab
 
-**Status: Steps 1 and 2 implemented.** The [README](../README.md) has the verified setup, launch, and test commands. Steps 3 through 5 are planned. All five use the request “Make a maze where I must collect the key before reaching the exit.” The [architecture walkthrough](architecture.md) gives the exact grids and routes.
+**Status: Steps 1 through 3 implemented.** The [README](../README.md) has the verified setup, launch, and test commands. Steps 4 and 5 are planned. All five use the request “Make a maze where I must collect the key before reaching the exit.” The [architecture walkthrough](architecture.md) gives the exact grids and routes.
 
 When you say **Build step N**, read `AGENTS.md` and this plan, implement that step, add unit tests, and run its acceptance checks. Update the README with the status and verified commands. At handoff, report what works, how to try it, and which code to read first.
 
@@ -55,9 +55,9 @@ When you say **Build step N**, read `AGENTS.md` and this plan, implement that st
 
 **Acceptance checks**
 
-- [ ] Searching with the example request returns the door passage with its source and ID. Re-ingestion preserves one current copy per passage/model and excludes obsolete passages from search.
-- [ ] The trace joins the retrieved rule, A2A task ID, MCP call, evidence, and designer response. The draft digest matches at every hop.
-- [ ] The reviewer returns the keyless route for `v001` and the passing report for `v002`. A wrong digest or unavailable tool yields a visible error and cannot produce a passing review. Unit and local service integration tests cover the round trip.
+- [x] Searching with the example request returns the door passage with its source and ID. Re-ingestion preserves one current copy per passage/model and excludes obsolete passages from search.
+- [x] The trace joins the retrieved rule, A2A task ID, MCP call, evidence, and designer response. The draft digest matches at every hop.
+- [x] The reviewer returns the keyless route for `v001` and the passing report for `v002`. A wrong digest or unavailable tool yields a visible error and cannot produce a passing review. Unit and local service integration tests cover the round trip.
 
 ## 4. Pause for a person and publish the approved draft
 

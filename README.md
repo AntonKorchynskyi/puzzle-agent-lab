@@ -1,6 +1,6 @@
 # Puzzle Agent Lab
 
-**Status: Steps 1 and 2 are implemented.** Play the fixtures or watch the designer submit, test, and revise a maze. Fixture play and the scripted designer work offline.
+**Status: Steps 1 through 3 are implemented.** Play the fixtures, follow a designer run, or trace a retrieved rule through a separate reviewer's playtest. Fixture play and the direct scripted demo work offline.
 
 ## Play Step 1
 
@@ -32,6 +32,36 @@ Open [the designer on port 8001](http://127.0.0.1:8001/designer). The timeline u
 
 Read [the designer loop](app/agents/designer.py) first. The scripted chat model supplies repeatable tool choices to the same Deep Agents loop as the OpenAI client. The [workspace code](app/workflow/workspace.py) freezes the actual bytes, runs the solver against them, and enforces the two-revision limit.
 
+## Trace a Step 3 review
+
+Install the updated dependencies using the setup above. Start Docker Desktop and create the lab database once. The container listens on localhost and keeps its data in a named volume.
+
+```powershell
+docker run --name puzzle-step3-pg -d -p 127.0.0.1:55432:5432 -e POSTGRES_DB=puzzle -e POSTGRES_PASSWORD=puzzle-local -v puzzle-step3-data:/var/lib/postgresql/data pgvector/pgvector:pg17
+```
+
+On later visits, use `docker start puzzle-step3-pg` if the container has stopped. With `OPENAI_KEY` in your local `.env`, ingest the rulebook. Repeating ingestion refreshes changed passages and removes deleted ones. The default embedding model is `text-embedding-3-small`. Set `OPENAI_EMBEDDING_MODEL` and ingest again to use another model. To use an existing local pgvector database, set `LAB_DATABASE_URL` to its PostgreSQL connection URL.
+
+```powershell
+.\.venv\Scripts\python -m app.tools.retrieval
+```
+
+From the repository root, run each command in its own PowerShell window.
+
+```powershell
+.\.venv\Scripts\python -m uvicorn app.tools.mcp_server:app --port 8012
+.\.venv\Scripts\python -m uvicorn app.agents.reviewer:app --port 8013
+.\.venv\Scripts\python -m uvicorn app.main:app --port 8011
+```
+
+Open the [Step 3 designer](http://127.0.0.1:8011/designer). Choose **Scripted repair demo**, check **Retrieve rules and delegate review**, and start the run. This demo makes a billed query embedding and uses scripted design decisions. Expand **MCP rule search** to see the passage IDs, sources, and text. Follow `v001` from the A2A assignment to the reviewer's MCP call and its returned artifact. The task ID connects the result to the designer's revision. Compare the digest with the submitted draft. Repeat with **Live OpenAI designer** for generated drafts and a reviewer note. Reopening a run's URL restores its designer and review options.
+
+![The reviewed demo's timeline. The MCP rule search lists door-01 first, and the v001 assignment, A2A artifact, and revise decision share one task ID and SHA-256 digest.](docs/images/review-trace.png)
+
+If the reviewer, the MCP server, or the rule search is unavailable, or a frozen draft no longer matches its digest, the run stops with the reason under **Run failed**. No report is saved for that draft. The three services default to ports 8011 through 8013. To run them elsewhere, set `LAB_MCP_URL` (for example `http://127.0.0.1:8012/mcp`) and `LAB_REVIEWER_URL` in the environment of every service window.
+
+Read [the A2A reviewer](app/agents/reviewer.py) alongside [the MCP tool server](app/tools/mcp_server.py). The reviewer delegates the proof to the deterministic Python solver. Its live model can explain the evidence. Python decides the verdict. The local reviewer keeps its A2A tasks in memory for this step. Completed evidence is saved in the run workspace.
+
 ### Run the checks
 
 The unit tests use Python's standard library. Run them from the repository root.
@@ -40,12 +70,26 @@ The unit tests use Python's standard library. Run them from the repository root.
 .\.venv\Scripts\python -m unittest discover -s tests -v
 ```
 
+Offline tests also drive the scripted designer through the real A2A reviewer and MCP server in process. To include the PostgreSQL and end-to-end protocol checks, start and ingest the services above, then set the following variables in the test terminal before running the same suite. The protocol check makes one billed embedding request. It exercises both draft versions and a rejected digest.
+
+```powershell
+$env:PUZZLE_TEST_DATABASE_URL = 'postgresql://postgres:puzzle-local@127.0.0.1:55432/puzzle'
+$env:PUZZLE_TEST_SERVICE_URL = 'http://127.0.0.1:8011'
+```
+
 For the browser checks, leave the app running and open another PowerShell window. These commands use the installed Microsoft Edge browser.
 
 ```powershell
 .\.venv\Scripts\python -m pip install playwright==1.65.2
 $env:BROWSER_CHANNEL = 'msedge'
 .\.venv\Scripts\python -m unittest discover -s tests/browser -v
+```
+
+The browser checks target port 8000 by default. To include the reviewed trace, point them at the Step 3 app with its services running. This makes one billed embedding request.
+
+```powershell
+$env:LAB_URL = 'http://127.0.0.1:8011'
+$env:LAB_REVIEW_SERVICES = '1'
 ```
 
 ## Where the project is headed
@@ -67,7 +111,7 @@ Puzzle Agent Lab will turn that request into a playable 5×5 puzzle. The interes
 
 The browser talks to FastAPI on your computer. The designer, reviewer, solver, rule search, PostgreSQL database, draft files, and timeline all run or live locally. Docker Compose will bring up the services together. During an AI run, prompts and tool results included in model calls go to OpenAI, as do texts sent for embeddings. Embeddings let the lab find a relevant rule even when the request uses different words.
 
-The backend reads `OPENAI_KEY` explicitly for live model calls. Rule embeddings arrive in Step 3.
+The backend reads `OPENAI_KEY` explicitly for live model calls and rule embeddings.
 
 ## Five-step roadmap
 
