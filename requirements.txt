@@ -1,2 +1,5 @@
 fastapi==0.165.0
 uvicorn==0.55.0
+deepagents==0.7.43
+langchain-openai==1.8.5
+python-dotenv==1.2.4

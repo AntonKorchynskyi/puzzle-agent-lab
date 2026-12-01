@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Level designer · Puzzle Agent Lab</title>
+  <link rel="stylesheet" href="/assets/style.css"><link rel="icon" href="data:,">
+  <script type="module" src="/assets/designer.js"></script>
+</head>
+<body>
+  <header class="topbar"><div class="nav"><div class="brand"><span class="brand-mark" aria-hidden="true"></span>Puzzle Agent Lab</div><a class="help" href="/">Puzzle workbench</a></div></header>
+  <main>
+    <h1>Level designer</h1>
+    <p class="intro">Follow a maze from the designer's first plan to the solver's verdict.</p>
+    <div class="design-layout">
+      <form class="panel design-form" id="form">
+        <h2>Design request</h2>
+        <label for="mode">Designer</label>
+        <select id="mode"><option value="scripted">Scripted repair demo</option><option value="live">Live OpenAI designer</option></select>
+        <label for="request">Puzzle request</label>
+        <textarea id="request" required maxlength="4000" rows="4" readonly>Make a maze where I must collect the key before reaching the exit.</textarea>
+        <p class="muted" id="hint">The demo reproduces the bottom-row bypass and its repair.</p>
+        <button class="primary" id="start">Start run</button>
+        <p role="alert" id="error"></p>
+      </form>
+      <section class="panel inspector"><h2>Run timeline</h2>
+        <p id="status" role="status">Start a run to inspect the drafts and solver calls.</p>
+        <p id="location"></p><ol id="events"></ol>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

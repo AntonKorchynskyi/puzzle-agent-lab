@@ -118,6 +118,22 @@ aside { display: grid; gap: 16px; }
 dialog { max-width: min(410px, 92vw); color: var(--ink); background: var(--paper); border: 1px solid var(--line); padding: 25px; border-radius: 12px; }
 dialog::backdrop { background: #142b22a8; }
 dialog p { margin: 15px 0; }
+.nav nav { display: flex; align-items: center; gap: 8px; }
+.nav a { text-decoration: underline; text-underline-offset: 4px; }
+.design-layout { display: grid; grid-template-columns: minmax(230px, .68fr) minmax(0, 1.32fr); align-items: start; gap: 18px; margin-top: 24px; }
+.design-form label { display: block; font-weight: 650; margin: 16px 0 5px; }
+.design-form select, .design-form textarea { width: 100%; font: inherit; background: white; border: 1px solid var(--line); border-radius: 5px; padding: 9px; }
+.design-form textarea { resize: vertical; }
+.design-form .primary { margin-top: 15px; }
+#error { color: #883811; }
+.inspector #status { text-align: left; margin: 12px 0; color: var(--ink); }
+#location { overflow-wrap: anywhere; font: 12px/1.5 var(--mono); color: var(--dim); }
+#events { padding-left: 24px; }
+#events li { padding: 7px 0 7px 4px; border-top: 1px solid var(--line); }
+#events summary { cursor: pointer; font-weight: 650; }
+#events pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 var(--mono); }
+#events .draft { background: #263c31; color: var(--lime); padding: 10px; letter-spacing: 3px; width: fit-content; }
+@media (max-width: 760px) { .design-layout { grid-template-columns: 1fr; } .nav nav { gap: 0; } }
 @media (max-width: 760px) {
   .nav, main { width: min(560px, calc(100% - 32px)); }
   main { padding-top: 26px; }
