@@ -1,0 +1,79 @@
+"""Run against the local app with Playwright and Chromium (or BROWSER_CHANNEL)."""
+
+import os
+import unittest
+
+from playwright.sync_api import expect, sync_playwright
+
+
+class WorkbenchTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        playwright = sync_playwright().start()
+        cls.addClassCleanup(playwright.stop)
+        cls.browser = playwright.chromium.launch(channel=os.getenv("BROWSER_CHANNEL"))
+        cls.addClassCleanup(cls.browser.close)
+
+    def setUp(self):
+        self.page = self.browser.new_page()
+        self.addCleanup(self.page.close)
+        self.page.goto("http://127.0.0.1:8000")
+        expect(self.page.get_by_role("radio", name="Door bypass")).to_be_checked()
+
+    def solve(self):
+        self.page.get_by_role("button", name="Solve puzzle").click()
+        expect(self.page.locator("#evidence")).to_be_visible()
+
+    def test_replay_and_keyboard_both_win_without_key(self):
+        self.solve()
+        expect(self.page.locator("#reachable")).to_have_text("Yes")
+        expect(self.page.locator("#keyless")).to_have_text("Yes")
+        self.page.get_by_role("button", name="Replay keyless route").click()
+        expect(self.page.locator("#status")).to_have_text("Exit reached without the key.")
+        self.page.get_by_role("button", name="Reset").click()
+        for direction in ("Right", "Down", "Down", "Right", "Right", "Up", "Up", "Right"):
+            self.page.keyboard.press(f"Arrow{direction}")
+        expect(self.page.locator("#status")).to_have_text("Exit reached without the key.")
+        expect(self.page.locator("#inventory")).to_have_text("Empty")
+        expect(self.page.locator("#moves")).to_have_text("08")
+
+    def test_repaired_crossing_blocks_bypass_and_key_route_wins(self):
+        self.page.get_by_text("Key required", exact=True).click()
+        for direction in ("right", "down", "down", "right"):
+            self.page.get_by_role("button", name=f"Move {direction}").click()
+        expect(self.page.locator("#status")).to_have_text("That move is blocked.")
+        expect(self.page.locator("#moves")).to_have_text("03")
+        self.solve()
+        expect(self.page.locator("#reachable")).to_have_text("Yes")
+        expect(self.page.locator("#keyless")).to_have_text("No")
+        self.page.get_by_role("button", name="Replay key route").click()
+        expect(self.page.locator("#status")).to_have_text("Exit reached with the key.")
+        expect(self.page.locator("#inventory")).to_have_text("Collected")
+        expect(self.page.locator("#moves")).to_have_text("08")
+
+    def test_switching_fixture_during_replay_discards_previous_game(self):
+        self.solve()
+        self.page.get_by_role("button", name="Replay keyless route").click()
+        expect(self.page.locator("#moves")).to_have_text("01")
+        self.page.get_by_text("Unreachable exit", exact=True).click()
+        self.solve()
+        expect(self.page.locator("#reachable")).to_have_text("No")
+        expect(self.page.locator("#keyless")).to_have_text("No")
+        expect(self.page.locator("#verdict")).to_contain_text("Search exhausted")
+        expect(self.page.get_by_role("button", name="Replay", exact=False)).to_have_count(0)
+        expect(self.page.locator("#moves")).to_have_text("00")
+
+    def test_narrow_screen_and_how_to_play(self):
+        self.page.set_viewport_size({"width": 360, "height": 780})
+        self.assertLessEqual(self.page.locator("body").evaluate("(e) => e.scrollWidth"), 360)
+        self.page.get_by_role("button", name="How to play").click()
+        expect(self.page.get_by_role("dialog")).to_be_visible()
+        self.page.keyboard.press("ArrowRight")
+        self.page.get_by_role("button", name="Got it").click()
+        expect(self.page.locator("#moves")).to_have_text("00")
+        self.page.get_by_role("button", name="Move right").click()
+        expect(self.page.locator("#moves")).to_have_text("01")
+        expect(self.page.locator("#map")).to_be_in_viewport(ratio=1)
+        self.solve()
+        self.page.get_by_role("button", name="Replay keyless route").click()
+        expect(self.page.locator("#map")).to_be_in_viewport(ratio=1)
