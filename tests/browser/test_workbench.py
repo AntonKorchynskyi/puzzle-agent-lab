@@ -63,6 +63,20 @@ class WorkbenchTests(unittest.TestCase):
         expect(self.page.get_by_role("button", name="Replay", exact=False)).to_have_count(0)
         expect(self.page.locator("#moves")).to_have_text("00")
 
+    def test_reselecting_fixture_ignores_a_delayed_solve_from_its_first_visit(self):
+        delayed = []
+        self.page.route("**/api/fixtures/bypass/solve", lambda route: delayed.append(route))
+        with self.page.expect_request("**/api/fixtures/bypass/solve"):
+            self.page.get_by_role("button", name="Solve puzzle").click()
+        self.page.get_by_text("Key required", exact=True).click()
+        self.page.get_by_text("Door bypass", exact=True).click()
+        route = delayed.pop()
+        with self.page.expect_request_finished():
+            route.fulfill(response=route.fetch())
+        self.page.wait_for_load_state("networkidle")
+        expect(self.page.locator("#evidence")).to_be_hidden()
+        expect(self.page.locator("#keyless")).to_have_text("Unchecked")
+
     def test_narrow_screen_and_how_to_play(self):
         self.page.set_viewport_size({"width": 360, "height": 780})
         self.assertLessEqual(self.page.locator("body").evaluate("(e) => e.scrollWidth"), 360)

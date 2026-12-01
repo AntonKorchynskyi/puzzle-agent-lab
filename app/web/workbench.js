@@ -7,6 +7,7 @@ const pad = document.querySelectorAll("[data-direction]");
 let fixture, player, won, replaying;
 let steps = 0;
 let generation = 0;
+let fixtureSelection = 0;
 let pendingMoves = Promise.resolve();
 const trail = new Set();
 
@@ -60,6 +61,7 @@ function reset() {
 }
 
 function choose(level) {
+  fixtureSelection++;
   fixture = level;
   $("evidence").hidden = true;
   $("routes").replaceChildren();
@@ -155,11 +157,11 @@ function addRoute(label, route) {
 
 $("solve").onclick = async () => {
   if (!fixture) return;
-  const selected = fixture;
+  const selection = fixtureSelection;
   $("solve").disabled = true;
   try {
-    const report = await json("/api/fixtures/" + selected.id + "/solve");
-    if (fixture !== selected) return;
+    const report = await json("/api/fixtures/" + fixture.id + "/solve");
+    if (selection !== fixtureSelection) return;
     displayCheck("reachable", report.exit_reachable, report.exit_reachable);
     displayCheck("keyless", report.keyless_exit_reachable, !report.keyless_exit_reachable);
     let verdict = "Every winning route collects the key.";
@@ -171,9 +173,9 @@ $("solve").onclick = async () => {
     addRoute("Keyless route", report.keyless_route);
     addRoute("Key route", report.key_route);
   } catch (error) {
-    if (fixture === selected) $("status").textContent = error.message;
+    if (selection === fixtureSelection) $("status").textContent = error.message;
   } finally {
-    if (fixture === selected) $("solve").disabled = false;
+    if (selection === fixtureSelection) $("solve").disabled = false;
   }
 };
 
