@@ -1,0 +1,8 @@
+.git
+.venv
+.env
+.env.*
+workspaces
+**/__pycache__
+**/*.pyc
+docs

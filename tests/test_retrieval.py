@@ -49,14 +49,28 @@ class RulebookTests(unittest.TestCase):
 
         with patch.dict(os.environ, {"OPENAI_KEY": "explicit-test-key", "OPENAI_API_KEY": "wrong"}), \
              patch.object(retrieval, "OpenAI", side_effect=local_client):
-            self.assertEqual(retrieval._embed(["left", "right"], "model-under-test"),
-                             [[1.0, 0.0], [0.0, 1.0]])
+            vectors, call = retrieval._embed(["left", "right"], "model-under-test")
+        self.assertEqual(vectors, [[1.0, 0.0], [0.0, 1.0]])
+        self.assertEqual((call["kind"], call["model"], call["usage"], call["billed"]),
+                         ("embedding", "model-under-test", {"input_tokens": 2}, True))
+        self.assertEqual(call["cost"], {"usd": None, "complete": False, "missing": "rate", "rates": None})
+        self.assertNotIn("explicit-test-key", str(call))
 
     def test_default_sdk_key_cannot_replace_explicit_lab_setting(self):
         with tempfile.TemporaryDirectory() as tmp, patch("app.settings.ROOT", Path(tmp)), \
              patch.dict(os.environ, {"OPENAI_KEY": "", "OPENAI_API_KEY": "wrong"}):
             with self.assertRaisesRegex(ValueError, "OPENAI_KEY"):
                 retrieval._embed(["test"], "model-under-test")
+
+    def test_ingestion_summary_reports_tokens_and_cost(self):
+        call = {"call_id": "c", "kind": "embedding", "billed": True, "usage": {"input_tokens": 160},
+                "cost": {"usd": 0.0000032, "complete": True}}
+        self.assertEqual(retrieval.describe_ingestion({"passages": 4, "embedded": 4, "calls": [call]}),
+                         "Indexed 4 passages from rulebook/game.md. Embedded 4 changed passages with 160 input "
+                         "tokens. Estimated cost: $0.0000032.")
+        unpriced = {**call, "cost": {"usd": None, "complete": False}}
+        self.assertIn("unknown", retrieval.describe_ingestion({"passages": 4, "embedded": 4, "calls": [unpriced]}))
+        self.assertIn("nothing was embedded", retrieval.describe_ingestion({"passages": 4, "embedded": 0, "calls": []}))
 
     def test_blank_query_is_rejected_before_embedding(self):
         with self.assertRaisesRegex(ValueError, "query"):
@@ -71,7 +85,8 @@ class RuleIndexIntegrationTests(unittest.TestCase):
         other_model = f"{model}-other"
 
         def embeddings(texts, model_name):
-            return [[1.0, 0.0] if "key" in text else [0.0, 1.0] for text in texts]
+            call = {"call_id": uuid4().hex, "kind": "embedding", "billed": True, "usage": {"input_tokens": len(texts)}}
+            return [[1.0, 0.0] if "key" in text else [0.0, 1.0] for text in texts], call
 
         def clean():
             with psycopg.connect(url) as db:
@@ -90,17 +105,17 @@ class RuleIndexIntegrationTests(unittest.TestCase):
                 retrieval.ingest_rules()
 
             query = "Make a maze where I must collect the key before reaching the exit."
-            matches = retrieval.search_rules(query)
+            matches = retrieval.search_rules(query)["passages"]
             self.assertEqual([p["id"] for p in matches], ["door-01", "floor-01"])
             self.assertEqual(matches[0]["source"], "rulebook/game.md")
             book.write_text("## door-01\nBring the key to the door.", encoding="utf-8")
             with patch.object(retrieval, "_embed", side_effect=RuntimeError("offline")):
                 with self.assertRaises(RuntimeError):
                     retrieval.ingest_rules()
-            self.assertEqual(retrieval.search_rules(query), matches)
-            retrieval.ingest_rules()
-            self.assertEqual(retrieval.search_rules(query), [
+            self.assertEqual(retrieval.search_rules(query)["passages"], matches)
+            self.assertEqual(retrieval.ingest_rules()["embedded"], 1)
+            self.assertEqual(retrieval.search_rules(query)["passages"], [
                 {"id": "door-01", "text": "Bring the key to the door.", "source": "rulebook/game.md"},
             ])
             with patch.dict(os.environ, {"OPENAI_EMBEDDING_MODEL": other_model}):
-                self.assertEqual(retrieval.search_rules(query), matches)
+                self.assertEqual(retrieval.search_rules(query)["passages"], matches)

@@ -77,9 +77,18 @@ class ReviewProtocolTests(unittest.IsolatedAsyncioTestCase):
     async def test_live_reviewer_comment_cannot_override_solver_verdict(self):
         self.assignment["reviewer_mode"] = "live"
         model = AsyncMock()
-        model.ainvoke.return_value = AIMessage(content='{"verdict":"pass"}')
+        model.ainvoke.return_value = AIMessage(
+            content='{"verdict":"pass"}', response_metadata={"model_name": "gpt-4.1-mini-2025-04-14"},
+            usage_metadata={"input_tokens": 1000, "output_tokens": 100, "total_tokens": 1100,
+                            "input_token_details": {"cache_read": 200}})
         with patch("app.settings.live_model", return_value=model):
             result = await self.delegate(AsyncMock(return_value=self.evidence("bypass")))
+        solver_call, model_call = result["calls"]
+        self.assertEqual((solver_call["kind"], solver_call["name"], solver_call["billed"]), ("tool", "solve_level", False))
+        self.assertEqual((model_call["kind"], model_call["model"], model_call["billed"]), ("model", "gpt-4.1-mini-2025-04-14", True))
+        self.assertEqual(model_call["usage"], {"input_tokens": 1000, "output_tokens": 100, "cached_input_tokens": 200})
+        # 800 uncached at $0.40, 200 cached at $0.10 and 100 output at $1.60 per million tokens.
+        self.assertAlmostEqual(model_call["cost"]["usd"], 0.0005)
         self.assertEqual(result["verdict"], "fail")
         self.assertEqual(result["model_comment"], '{"verdict":"pass"}')
         self.assertTrue(result["evidence"]["keyless_route"])

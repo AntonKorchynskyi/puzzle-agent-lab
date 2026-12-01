@@ -10,9 +10,92 @@ const labels = {
   awaiting_review: "Awaiting your review", decision: "Human decision", published: "Published",
   rejected: "Rejected", stopped: "Run stopped", resumed: "Run resumed",
 };
+const callLabels = {
+  model: "Model call", embedding: "Embedding call", tool: "Tool call", delegation: "A2A delegation", node: "Graph node",
+};
+const plural = { model: "model calls", embedding: "embedding calls", tool: "tool calls", delegation: "A2A delegations", node: "graph nodes" };
+const number = value => value.toLocaleString("en-US");
+// Small API costs keep their significant digits: $0.00000028 rather than $0.000000.
+const usd = value => "$" + (value >= 0.01 || value === 0 ? value.toFixed(value ? 4 : 2) : value.toFixed(8).replace(/0+$/, ""));
+
+function duration(ms) {
+  if (ms === null || ms === undefined) return "";
+  return ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(1) + " s";
+}
+
+function describeCall(call) {
+  const parts = [callLabels[call.kind] + " · " + call.name, duration(call.elapsed_ms)];
+  if (call.billed) {
+    const usage = call.usage;
+    const tokens = !usage ? "usage not reported" : call.kind === "embedding" ? number(usage.input_tokens || 0) + " input tokens"
+      : number(usage.input_tokens || 0) + " in / " + number(usage.output_tokens || 0) + " out tokens";
+    parts.push(tokens);
+    parts.push(call.cost.complete ? usd(call.cost.usd) : "cost unknown (no " + call.cost.missing + ")");
+  } else if (call.kind === "model") parts.push("not billed");
+  if (call.task_id) parts.push("task " + call.task_id);
+  if (call.status === "paused") parts.push("paused for review");
+  if (call.error) parts.push("failed (" + call.error + ")");
+  if (call.output && call.output.length) parts.push("→ " + [].concat(call.output).join(", "));
+  return parts.filter(Boolean).join(" · ");
+}
+
+const usageLabels = {
+  input_tokens: "Input tokens", cached_input_tokens: "Cached input tokens", output_tokens: "Output tokens",
+  reasoning_tokens: "Reasoning tokens",
+};
+
+// A billed call expands to its reported usage and the rate snapshot behind its estimate.
+function callNode(call, tag) {
+  const node = document.createElement(tag);
+  node.className = "call";
+  if (!call.billed) {
+    node.textContent = describeCall(call);
+    return node;
+  }
+  const details = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = describeCall(call);
+  const facts = document.createElement("dl");
+  const add = (term, value) => {
+    const row = document.createElement("div");
+    const dt = document.createElement("dt");
+    const dd = document.createElement("dd");
+    dt.textContent = term;
+    dd.textContent = value;
+    row.append(dt, dd);
+    facts.append(row);
+  };
+  add("Model", call.model);
+  for (const [key, value] of Object.entries(call.usage || {})) add(usageLabels[key] || key, number(value));
+  const rates = call.cost.rates;
+  const rate = value => "$" + (value < 0.1 ? String(value) : value.toFixed(2));
+  const prices = !rates ? "" : call.kind === "embedding" ? rate(rates.input) + " input"
+    : rate(rates.input) + " input · " + rate(rates.cached_input) + " cached · " + rate(rates.output) + " output";
+  add("Rate snapshot", rates ? prices + " per 1M tokens, as of " + rates.as_of : "No rate for this model");
+  add("Estimate", call.cost.complete ? usd(call.cost.usd) : "Incomplete, missing " + call.cost.missing);
+  details.append(summary, facts);
+  node.append(details);
+  return node;
+}
+
+function showUsage(usage) {
+  $("usage").hidden = false;
+  $("usage-duration").textContent = duration(usage.duration_ms) || "–";
+  $("usage-calls").textContent = Object.entries(usage.calls).map(([kind, count]) => count + " " + (
+    count === 1 ? plural[kind].replace(/s$/, "") : plural[kind])).join(" · ") || "None yet";
+  $("usage-tokens").textContent = usage.billed_calls
+    ? number(usage.input_tokens) + " in / " + number(usage.output_tokens) + " out" : "No billed calls";
+  $("usage-cost").textContent = usage.complete ? usd(usage.estimated_usd) : "Incomplete";
+  $("usage-rates").textContent = usage.complete
+    ? "Rates as of " + usage.rates_as_of
+    : usage.incomplete_calls + " billed call" + (usage.incomplete_calls === 1 ? " lacks" : "s lack") +
+      " usage or a rate. Known part: " + usd(usage.estimated_usd) + ".";
+}
+
 const choices = { approve: "Approved", request_changes: "Changes requested", reject: "Rejected" };
 const hints = {
   "scripted:repair": "The demo reproduces the bottom-row bypass and its repair.",
+  "scripted:first-pass": "The demo's first draft passes its playtest and waits for your review.",
   "scripted:limit": "Every scripted draft fails its playtest, so the run ends at the revision limit.",
   live: "The live designer sends this request and tool results to OpenAI.",
 };
@@ -29,6 +112,10 @@ $("mode").onchange = () => {
 };
 
 function appendEvent(event) {
+  if (event.action === "call") {
+    $("events").append(callNode(event, "li"));
+    return;
+  }
   const item = document.createElement("li");
   const details = document.createElement("details");
   const title = event.action === "decision" ? labels.decision + " · " + choices[event.choice] : labels[event.action] || event.action;
@@ -58,6 +145,12 @@ function appendEvent(event) {
   if (event.rows) text("pre", event.rows.join("\n"), "draft");
   if (event.task_id) text("pre", "A2A task " + event.task_id);
   if (event.sha256) text("pre", "SHA-256 " + event.sha256);
+  if (event.calls && event.calls.length) {
+    const list = document.createElement("ul");
+    list.className = "calls";
+    for (const call of event.calls) list.append(callNode(call, "li"));
+    details.append(list);
+  }
   if (event.result) {
     text("pre", "solve_level(" + JSON.stringify(event.arguments) + ")");
     text("p", event.result.visited_states + " states visited. " +
@@ -115,6 +208,7 @@ async function inspect(id) {
   $("start").disabled = true;
   $("review").hidden = true;
   $("outcome").hidden = true;
+  $("usage").hidden = true;
   try {
     $("events").replaceChildren();
     for (let first = true; generation === inspection; first = false) {
@@ -132,6 +226,7 @@ async function inspect(id) {
         .filter(Boolean).join(" · ");
       data.events.slice($("events").childElementCount).forEach(appendEvent);
       $("status").textContent = labels[data.status] || data.status;
+      showUsage(data.usage);
       if (data.status === "awaiting_review") showReview(data);
       showOutcome(data);
       if (data.status !== "running") break;

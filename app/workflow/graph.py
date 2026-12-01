@@ -7,6 +7,7 @@ resuming it continues from the same interrupt.
 
 import asyncio
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Lock
@@ -14,9 +15,11 @@ from typing import TypedDict
 from uuid import uuid4
 
 from langchain_core.messages import AnyMessage
+from langgraph.errors import GraphInterrupt
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
+from app import telemetry
 from app.agents import designer
 from app.agents.review_contract import SolverEvidence
 from app.workflow import publication
@@ -60,15 +63,21 @@ def delegate_playtest(files: RunFiles, state: RunState) -> tuple[dict, dict]:
     assignment = {**draft, "run_id": state["run_id"], "request": state["request"],
                   "reviewer_mode": state["mode"], "rule_ids": state["rule_ids"]}
     files.record("review_assignment", **assignment)
+    started, started_at = time.perf_counter(), telemetry.now()
     try:
         artifact = asyncio.run(delegate_review(assignment))
     except Exception as error:
+        files.record("call", **telemetry.record("delegation", "playtest", started=started, started_at=started_at,
+                                                error=error, version=draft["version"]))
         raise designer.ServiceFailure(f"A2A review of {draft['version']} failed: {describe(error)}") from error
     task = artifact["task_id"]
+    files.record("call", **telemetry.record("delegation", "playtest", started=started, started_at=started_at,
+                                            transport="a2a", task_id=task, version=draft["version"]))
     files.record("review_tool", task_id=task, version=draft["version"],
                  arguments=artifact["mcp_call"]["arguments"], result=artifact["evidence"])
     files.record("review_artifact", task_id=task, **assignment, verdict=artifact["verdict"],
-                 explanation=artifact["explanation"], model_comment=artifact.get("model_comment"))
+                 explanation=artifact["explanation"], model_comment=artifact.get("model_comment"),
+                 calls=artifact.get("calls") or [])
     return artifact["evidence"], artifact
 
 
@@ -91,7 +100,8 @@ def build_graph(records, root: Path) -> StateGraph:
         if state["reviewed"]:
             evidence, artifact = delegate_playtest(files, state)
         else:
-            evidence = solve_frozen(files.path, **draft)
+            with telemetry.timed("tool", "solve_level", lambda call: files.record("call", **call), status="ok"):
+                evidence = solve_frozen(files.path, **draft)
             files.record("solve_level", arguments={"version": draft["version"]}, result=evidence)
             artifact = {"task_id": None}
         if (evidence["run_id"], evidence["version"], evidence["sha256"]) != (state["run_id"], draft["version"], draft["sha256"]):
@@ -159,9 +169,30 @@ def build_graph(records, root: Path) -> StateGraph:
             return "rejected"
         return "revise" if state["attempt"] < MAX_DRAFTS else "revision_limit"
 
+    def traced(node):
+        """Record each graph node's duration and outcome in the run timeline."""
+        def run(state: RunState):
+            started, started_at = time.perf_counter(), telemetry.now()
+            details = {"attempt": state.get("attempt")}
+            try:
+                update = node(state)
+            except GraphInterrupt:
+                details["status"] = "paused"
+                raise
+            except Exception as error:
+                details["error"] = error
+                raise
+            finally:
+                error = details.pop("error", None)
+                files_for(state).record("call", **telemetry.record(
+                    "node", node.__name__, started=started, started_at=started_at, error=error,
+                    status=details.pop("status", "error" if error else "ok"), **details))
+            return update
+        return run
+
     graph = StateGraph(RunState)
     for node in (design, playtest, revise, human_review, publish, rejected, revision_limit):
-        graph.add_node(node.__name__, node)
+        graph.add_node(node.__name__, traced(node))
     graph.add_edge(START, "design")
     graph.add_edge("design", "playtest")
     graph.add_conditional_edges("playtest", after_playtest, ["human_review", "revise", "revision_limit"])
@@ -261,11 +292,12 @@ class Runner:
                 "report": files.read_report(pending["version"]),
                 "decision": publication.decision_for(self.records, run_id, pending["version"]),
             }
+        events = files.events()
         return {
             **{key: run[key] for key in ("run_id", "request", "mode", "script", "reviewed")},
             "status": self.status(run_id, snapshot), "attempt": attempt,
             "revisions_left": MAX_DRAFTS - attempt, "reason": state.get("reason"),
-            "plan": files.read_plan(), "events": files.events(), "review": review,
+            "plan": files.read_plan(), "events": events, "usage": telemetry.summarize(events), "review": review,
             "publication": publication.publication(self.records, run_id),
         }
 

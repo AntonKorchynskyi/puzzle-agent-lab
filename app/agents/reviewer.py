@@ -1,6 +1,7 @@
 """A2A service for solver-backed playtests and reviewer commentary."""
 
 import json
+import time
 from pathlib import Path
 
 from a2a.server.agent_execution import AgentExecutor, RequestContext
@@ -13,29 +14,34 @@ from a2a.utils import get_data_parts, new_agent_text_message, new_task
 from a2a.utils.errors import ServerError
 from langsmith import tracing_context
 
-from app import settings
+from app import settings, telemetry
 from app.agents.review_contract import Assignment, SolverEvidence, reviewer_url
 from app.tools.protocol import call_tool
 
 
-async def live_comment(assignment: Assignment, review: dict) -> str:
+async def live_comment(assignment: Assignment, review: dict) -> tuple[str, dict]:
+    """The live model's note on the verdict, and the billed call record."""
     facts = {
         "assignment": assignment.model_dump(),
         "solver_evidence": review["evidence"],
         "verdict": review["verdict"],
     }
+    started, started_at = time.perf_counter(), telemetry.now()
     try:
+        model = settings.live_model()
         with tracing_context(enabled=False):
-            response = await settings.live_model().ainvoke([
-                ("system", instructions), ("user", json.dumps(facts)),
-            ])
+            response = await model.ainvoke([("system", instructions), ("user", json.dumps(facts))])
             comment = response.text.strip()
     except Exception:
         # Provider error bodies may echo credentials or request headers.
         raise RuntimeError("The live reviewer model could not explain the solver result.") from None
     if not comment:
         raise ValueError("The live reviewer model returned an empty comment.")
-    return comment
+    name = response.response_metadata.get("model_name") or getattr(model, "model_name", None)
+    name = name if isinstance(name, str) else "unknown"
+    call = telemetry.record("model", name, started=started, started_at=started_at, billed=True, model=name,
+                            usage=telemetry.chat_usage(response), output=comment[:240], service="reviewer")
+    return comment, call
 
 
 class PlaytestReviewer(AgentExecutor):
@@ -52,16 +58,21 @@ class PlaytestReviewer(AgentExecutor):
                 raise ValueError("Send one structured playtest assignment.")
             assignment = Assignment.model_validate(data[0])
             arguments = assignment.reference()
-            evidence = SolverEvidence.model_validate(await call_tool("solve_level", arguments))
+            started, started_at = time.perf_counter(), telemetry.now()
+            result = await call_tool("solve_level", arguments)
+            calls = [telemetry.record("tool", "solve_level", started=started, started_at=started_at,
+                                      transport="mcp", service="reviewer", status="ok")]
+            evidence = SolverEvidence.model_validate(result)
             verdict, explanation = evidence.assess(arguments)
             review = {
                 **arguments, "rule_ids": assignment.rule_ids, "task_id": task.id,
                 "reviewer_mode": assignment.reviewer_mode,
                 "mcp_call": {"tool": "solve_level", "arguments": arguments},
-                "evidence": evidence.model_dump(), "verdict": verdict, "explanation": explanation,
+                "evidence": evidence.model_dump(), "verdict": verdict, "explanation": explanation, "calls": calls,
             }
             if assignment.reviewer_mode == "live":
-                review["model_comment"] = await live_comment(assignment, review)
+                review["model_comment"], call = await live_comment(assignment, review)
+                calls.append(call)
         except Exception as exc:
             await updater.failed(new_agent_text_message(str(exc), task.context_id, task.id))
             return

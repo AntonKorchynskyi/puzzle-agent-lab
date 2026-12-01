@@ -2,11 +2,13 @@
 
 import json
 import re
+import time
 
 import psycopg
 from openai import APIError, OpenAI
 from psycopg.rows import dict_row
 
+from app import telemetry
 from app.settings import ROOT, MissingAPIKey, database_url, setting
 
 SOURCE = "rulebook/game.md"
@@ -31,10 +33,12 @@ def parse_passages(markdown: str) -> dict[str, str]:
     return passages
 
 
-def _embed(texts: list[str], model: str) -> list[list[float]]:
+def _embed(texts: list[str], model: str) -> tuple[list[list[float]], dict]:
+    """Embed texts in input order. Returns the vectors and the billed call record."""
     key = setting("OPENAI_KEY")
     if not key or not key.strip():
         raise MissingAPIKey("Set OPENAI_KEY to embed rulebook passages and queries.")
+    started, started_at = time.perf_counter(), telemetry.now()
     try:
         with OpenAI(api_key=key, base_url="https://api.openai.com/v1", timeout=60, max_retries=1) as client:
             response = client.embeddings.create(model=model, input=texts, encoding_format="float")
@@ -44,11 +48,14 @@ def _embed(texts: list[str], model: str) -> list[list[float]]:
     ordered = sorted(response.data, key=lambda item: item.index)
     if [item.index for item in ordered] != list(range(len(texts))):
         raise ValueError("OpenAI did not return one embedding per rulebook input.")
-    return [item.embedding for item in ordered]
+    usage = {"input_tokens": response.usage.prompt_tokens} if response.usage else None
+    call = telemetry.record("embedding", response.model or model, started=started, started_at=started_at,
+                            billed=True, model=response.model or model, usage=usage, inputs=len(texts))
+    return [item.embedding for item in ordered], call
 
 
-def ingest_rules() -> int:
-    """Atomically refresh the configured model's index and return its passage count."""
+def ingest_rules() -> dict:
+    """Atomically refresh the configured model's index. Returns the passage count and embedding calls."""
     model = setting("OPENAI_EMBEDDING_MODEL", DEFAULT_MODEL)
     with psycopg.connect(database_url()) as db:
         # Serialize imports, including first-run DDL, while readers see the last committed index.
@@ -63,8 +70,9 @@ def ingest_rules() -> int:
         """)
         current = dict(db.execute("SELECT id, text FROM rule_passages WHERE model = %s", (model,)))
         changed = [pid for pid, text in passages.items() if current.get(pid) != text]
+        calls = []
         if changed:
-            vectors = _embed([passages[pid] for pid in changed], model)
+            vectors, call = _embed([passages[pid] for pid in changed], model)
             with db.cursor() as cursor:
                 cursor.executemany("""
                     INSERT INTO rule_passages (model, id, source, text, embedding)
@@ -73,17 +81,18 @@ def ingest_rules() -> int:
                         text = EXCLUDED.text, embedding = EXCLUDED.embedding
                 """, [(model, pid, SOURCE, passages[pid], json.dumps(vector, allow_nan=False))
                       for pid, vector in zip(changed, vectors, strict=True)])
+            calls.append(call)
         db.execute("DELETE FROM rule_passages WHERE model = %s AND NOT (id = ANY(%s))",
                    (model, list(passages)))
-    return len(passages)
+    return {"passages": len(passages), "embedded": len(changed), "calls": calls}
 
 
-def search_rules(query: str) -> list[dict]:
-    """Find the three closest passages embedded with the active model."""
+def search_rules(query: str) -> dict:
+    """Find the three closest passages embedded with the active model, with the embedding call."""
     if not query.strip():
         raise ValueError("The rule search query cannot be empty.")
     model = setting("OPENAI_EMBEDDING_MODEL", DEFAULT_MODEL)
-    vector, = _embed([query], model)
+    (vector,), call = _embed([query], model)
     with psycopg.connect(database_url(), row_factory=dict_row) as db:
         try:
             rows = db.execute("""
@@ -94,8 +103,18 @@ def search_rules(query: str) -> list[dict]:
             rows = []
     if not rows:
         raise ValueError(f"Run python -m app.tools.retrieval to ingest rules for {model}.")
-    return rows
+    return {"passages": rows, "calls": [call]}
+
+
+def describe_ingestion(result: dict) -> str:
+    if not result["embedded"]:
+        return f"Indexed {result['passages']} passages from {SOURCE}. All were current, so nothing was embedded."
+    summary = telemetry.summarize(result["calls"])
+    cost = (f"${summary['estimated_usd']:.8f}".rstrip("0") if summary["complete"]
+            else "unknown (missing usage or rate)")
+    return (f"Indexed {result['passages']} passages from {SOURCE}. Embedded {result['embedded']} changed passages "
+            f"with {summary['input_tokens']} input tokens. Estimated cost: {cost}.")
 
 
 if __name__ == "__main__":
-    print(f"Indexed {ingest_rules()} passages from {SOURCE}.")
+    print(describe_ingestion(ingest_rules()))
