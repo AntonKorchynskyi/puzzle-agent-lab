@@ -1,3 +1,5 @@
+"""The Deep Agents designer. Each graph visit runs one design round that ends with a frozen draft."""
+
 import asyncio
 import json
 from pathlib import Path
@@ -6,10 +8,31 @@ from deepagents import create_deep_agent
 from deepagents.backends import FilesystemBackend
 from langchain.agents.middleware import TodoListMiddleware, wrap_tool_call
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langsmith import tracing_context
 
-from app.settings import ROOT
+from app.settings import ROOT, live_model
+
+DEMO_REQUEST = "Make a maze where I must collect the key before reaching the exit."
+
+
+def fixture_rows(name: str) -> list[str]:
+    return json.loads((ROOT / "fixtures" / f"{name}.json").read_bytes())["rows"]
+
+
+# Repeatable drafts for each scripted demo, one per design round.
+SCRIPTS = {
+    "repair": (
+        (fixture_rows("bypass"), "Place the door in the divider."),
+        (fixture_rows("valid"), "Repair the bottom-row crossing."),
+        ([".K#..", "..#.#", "P.D.E", "..#..", "#.#.."], "Apply the reviewer's note and wall off the southwest corner."),
+    ),
+    "limit": (
+        (fixture_rows("bypass"), "Place the door in the divider."),
+        (fixture_rows("unreachable"), "Wall off the approach to the exit."),
+        ([".K#.#", "..#.#", "P.D.E", "..#..", "....."], "Close the northeast corner."),
+    ),
+}
 
 
 class ScriptedDesigner(FakeMessagesListChatModel):
@@ -19,61 +42,78 @@ class ScriptedDesigner(FakeMessagesListChatModel):
         return self
 
 
-def scripted_model(fixtures=("bypass", "valid"), *, reviewed=False, request="Make a maze where I must collect the key before reaching the exit."):
+def scripted_round(script: str, attempt: int, *, reviewed: bool, request: str = DEMO_REQUEST) -> ScriptedDesigner:
+    """The scripted designer's choices for one round. Derived from the round, so restarts repeat them."""
     messages = []
 
     def call(name, **args):
         messages.append(AIMessage(content="", tool_calls=[
-            {"name": name, "args": args, "id": f"call_{len(messages)}"},
+            {"name": name, "args": args, "id": f"call_{attempt}_{len(messages)}"},
         ]))
 
-    if reviewed:
-        call("search_rules", query=request)
-    call("save_plan", plan="Divide the maze with a locked door. Place the key northwest of the start.")
-    for index, fixture in enumerate(fixtures, 1):
-        rows = json.loads((ROOT / "fixtures" / f"{fixture}.json").read_bytes())["rows"]
-        reason = "Place the door in the divider." if index == 1 else "Repair the bottom-row crossing."
-        call("submit_draft", rows=rows, reason=reason)
-        call("delegate_review" if reviewed else "solve_level", version=f"v{index:03}")
-    messages.append(AIMessage(content="Playtest complete."))
+    if attempt == 0:
+        if reviewed:
+            call("search_rules", query=request)
+        call("save_plan", plan="Divide the maze with a locked door. Place the key northwest of the start.")
+    rows, reason = SCRIPTS[script][attempt]
+    call("submit_draft", rows=rows, reason=reason)
+    messages.append(AIMessage(content="Draft submitted."))
     return ScriptedDesigner(responses=messages)
 
 
-def scratch_backend(run):
-    return FilesystemBackend(root_dir=run.path / "scratch", virtual_mode=True)
+def designer_model(state):
+    if state["mode"] == "live":
+        return live_model()
+    return scripted_round(state["script"], state["attempt"], reviewed=state["reviewed"], request=state["request"])
+
+
+def scratch_backend(files):
+    return FilesystemBackend(root_dir=files.path / "scratch", virtual_mode=True)
 
 
 class ServiceFailure(RuntimeError):
-    """A user-facing service failure that contains no credentials."""
+    """A user-facing failure whose message contains no credentials."""
 
 
-def run_designer(run, model, *, reviewed=False):
-    """The model chooses tools. Python owns draft identity, validation and termination."""
+def system_prompt(reviewed: bool) -> str:
+    prompt = (Path(__file__).parent / "prompts/designer.md").read_text(encoding="utf-8")
+    return prompt.format(retrieval_instruction=(
+        "First call search_rules with the user's request and use the returned passages. " if reviewed else ""))
+
+
+def design_round(files, state) -> dict:
+    """Run the designer until it freezes the next numbered draft. Python owns numbering and validation."""
+    reviewed = state["reviewed"]
+    version = f"v{state['attempt'] + 1:03}"
+    rule_ids = list(state.get("rule_ids") or [])
+    submitted = {}
+
     @wrap_tool_call
     def validation_feedback(request, handler):
         try:
             return handler(request)
         except ValueError as error:
-            if request.tool_call["name"] not in {"save_plan", "submit_draft", "solve_level", "delegate_review"}:
+            if request.tool_call["name"] not in {"save_plan", "submit_draft"}:
                 raise
-            run.record("tool_error", tool=request.tool_call["name"], reason=str(error))
+            files.record("tool_error", tool=request.tool_call["name"], reason=str(error))
             return ToolMessage(content=str(error), status="error", tool_call_id=request.tool_call["id"])
 
     def save_plan(plan: str) -> str:
-        """Save the initial design plan before submitting a draft."""
+        """Save the initial design plan before submitting the first draft."""
         if reviewed and not rule_ids:
             raise ValueError("Retrieve the relevant rule passages with search_rules first.")
-        return run.plan(plan)
+        return files.plan(plan)
 
     def submit_draft(rows: list[str], reason: str) -> dict:
-        """Freeze five grid rows and record the design decision. Returns version and digest."""
-        return run.submit(rows, reason)
-
-    def solve_level(version: str) -> dict:
-        """Playtest the pending version and return winning routes plus the next allowed action."""
-        return run.playtest(version)
-
-    rule_ids = []
+        """Freeze five grid rows and record the design decision. Returns the version and digest."""
+        if submitted:
+            raise ValueError(f"{version} is already submitted. The workflow will playtest it.")
+        if files.read_plan() is None:
+            raise ValueError("Call save_plan first.")
+        sha256 = files.freeze(version, rows)
+        submitted.update(version=version, sha256=sha256)
+        files.record("submit_draft", version=version, sha256=sha256, rows=list(rows), reason=reason)
+        return {"version": version, "sha256": sha256, "next": "The workflow will playtest this draft."}
 
     def search_rules(query: str) -> list[dict]:
         """Retrieve relevant passages from the local rulebook through MCP."""
@@ -83,60 +123,27 @@ def run_designer(run, model, *, reviewed=False):
             passages = asyncio.run(call_tool("search_rules", {"query": query}))["passages"]
             if not passages:
                 raise RuntimeError("Empty rulebook")
-            rule_ids[:] = [p["id"] for p in passages]
         except Exception as error:
             raise ServiceFailure(f"MCP search_rules failed: {describe(error)}") from error
-        run.record("search_rules", query=query, passages=passages)
+        rule_ids[:] = [p["id"] for p in passages]
+        files.record("search_rules", query=query, passages=passages)
         return passages
 
-    def delegate_review(version: str) -> dict:
-        """Assign the frozen draft to the separate A2A reviewer and return its playtest evidence."""
-        from app.agents.review_client import delegate_review as send_assignment
-        from app.tools.protocol import describe
-
-        with run.lock:
-            if not run.pending or version != run.pending["version"]:
-                raise ValueError("Request a review of the pending version.")
-            assignment = {**run.pending, "run_id": run.path.name, "request": request,
-                          "reviewer_mode": metadata["mode"], "rule_ids": list(rule_ids)}
-            run.record("review_assignment", **assignment)
-            try:
-                artifact = asyncio.run(send_assignment(assignment))
-            except Exception as error:
-                raise ServiceFailure(f"A2A review of {version} failed: {describe(error)}") from error
-            task = artifact["task_id"]
-            run.record("review_tool", task_id=task, version=version, arguments=artifact["mcp_call"]["arguments"],
-                       result=artifact["evidence"])
-            run.record("review_artifact", task_id=task, **assignment, verdict=artifact["verdict"],
-                       explanation=artifact["explanation"], model_comment=artifact.get("model_comment"))
-            result = run.finish_playtest(artifact["evidence"], task)
-            return {**result, "task_id": task, "verdict": artifact["verdict"],
-                    "explanation": artifact["explanation"], "model_comment": artifact.get("model_comment")}
-
-    try:
-        with tracing_context(enabled=False):
-            prompt = (Path(__file__).parent / "prompts/designer.md").read_text(encoding="utf-8")
-            prompt = prompt.format(
-                retrieval_instruction="First call search_rules with the user's request and use the returned passages. " if reviewed else "",
-                playtest_tool="delegate_review" if reviewed else "solve_level",
-            )
-            agent = create_deep_agent(
-                model=model, tools=[save_plan, submit_draft] + ([search_rules, delegate_review] if reviewed else [solve_level]),
-                middleware=[TodoListMiddleware(), validation_feedback], subagents=[],
-                backend=scratch_backend(run),
-                system_prompt=prompt,
-            )
-            metadata = run.snapshot()
-            request = metadata["request"]
-            for _ in agent.stream({"messages": [("user", request)]}, {"recursion_limit": 32}):
-                if run.status != "running":
-                    return
-        reason = "Designer stopped before completing a playtest."
-    except ServiceFailure as error:
-        reason = str(error)
-    except Exception as error:
-        # Provider messages may echo credentials or headers. Expose the category only.
-        reason = f"Designer stopped ({type(error).__name__})."
-    if run.status == "running":
-        run.status = "failed"
-        run.record("failed", reason=reason)
+    if state["attempt"] == 0:
+        messages = [HumanMessage(state["request"])]
+    else:
+        messages = [*state["messages"], HumanMessage(state["feedback"])]
+    with tracing_context(enabled=False):
+        agent = create_deep_agent(
+            model=designer_model(state),
+            tools=[save_plan, submit_draft] + ([search_rules] if reviewed else []),
+            middleware=[TodoListMiddleware(), validation_feedback], subagents=[],
+            backend=scratch_backend(files), system_prompt=system_prompt(reviewed),
+        )
+        for values in agent.stream({"messages": messages}, {"recursion_limit": 24}, stream_mode="values"):
+            messages = values["messages"]
+            if submitted:
+                break
+    if not submitted:
+        raise ServiceFailure(f"The designer ended its turn without submitting {version}.")
+    return {"messages": messages, "rule_ids": rule_ids, "draft": dict(submitted)}

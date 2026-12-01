@@ -10,12 +10,16 @@
   <header class="topbar"><div class="nav"><div class="brand"><span class="brand-mark" aria-hidden="true"></span>Puzzle Agent Lab</div><a class="help" href="/">Puzzle workbench</a></div></header>
   <main>
     <h1>Level designer</h1>
-    <p class="intro">Follow a maze from the designer's first plan to the solver's verdict.</p>
+    <p class="intro">Follow a maze from the designer's first plan to your review and the published level.</p>
     <div class="design-layout">
       <form class="panel design-form" id="form">
         <h2>Design request</h2>
         <label for="mode">Designer</label>
-        <select id="mode"><option value="scripted">Scripted repair demo</option><option value="live">Live OpenAI designer</option></select>
+        <select id="mode">
+          <option value="scripted:repair">Scripted repair demo</option>
+          <option value="scripted:limit">Scripted revision-limit demo</option>
+          <option value="live">Live OpenAI designer</option>
+        </select>
         <label for="request">Puzzle request</label>
         <textarea id="request" required maxlength="4000" rows="4" readonly>Make a maze where I must collect the key before reaching the exit.</textarea>
         <p class="muted" id="hint">The demo reproduces the bottom-row bypass and its repair.</p>
@@ -26,7 +30,35 @@
       </form>
       <section class="panel inspector"><h2>Run timeline</h2>
         <p id="status" role="status">Start a run to inspect the drafts and solver calls.</p>
-        <p id="location"></p><ol id="events"></ol>
+        <p id="location"></p>
+        <div id="outcome" hidden><p id="outcome-text"></p><a class="button primary" id="play" hidden>Play approved level</a><button class="primary" id="resume" hidden>Resume run</button></div>
+        <section id="review" class="review" hidden aria-labelledby="review-title">
+          <h3 id="review-title">Human review</h3>
+          <div class="review-body">
+            <pre class="draft" id="review-grid"></pre>
+            <div>
+              <dl class="checks">
+                <div><dt>Exit reachable</dt><dd id="review-reachable"></dd></div>
+                <div><dt>Keyless exit reachable</dt><dd id="review-keyless"></dd></div>
+              </dl>
+              <p class="muted" id="review-route"></p>
+            </div>
+          </div>
+          <p class="muted">The solver certifies only these two checks. Judge the rest against the request: <q id="review-request"></q></p>
+          <pre id="review-digest"></pre>
+          <form id="decision">
+            <label for="note">Note for the designer</label>
+            <textarea id="note" rows="3" maxlength="2000" placeholder="Required when requesting changes"></textarea>
+            <p class="muted" id="budget"></p>
+            <div class="decision-actions">
+              <button class="primary" type="submit" value="approve">Approve</button>
+              <button type="submit" value="request_changes">Request changes</button>
+              <button type="submit" value="reject">Reject</button>
+            </div>
+            <p role="alert" id="decision-error"></p>
+          </form>
+        </section>
+        <ol id="events"></ol>
       </section>
     </div>
   </main>

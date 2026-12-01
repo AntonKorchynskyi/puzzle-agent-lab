@@ -6,3 +6,5 @@ python-dotenv==1.2.4
 mcp==1.30.0
 a2a-sdk[http-server]==0.3.26
 psycopg[binary]==3.3.9
+langgraph-checkpoint-postgres==3.2.1
+psycopg-pool==3.3.3

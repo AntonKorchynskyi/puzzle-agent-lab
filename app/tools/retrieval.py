@@ -7,11 +7,10 @@ import psycopg
 from openai import APIError, OpenAI
 from psycopg.rows import dict_row
 
-from app.settings import ROOT, MissingAPIKey, setting
+from app.settings import ROOT, MissingAPIKey, database_url, setting
 
 SOURCE = "rulebook/game.md"
 RULEBOOK = ROOT / SOURCE
-DEFAULT_DATABASE_URL = "postgresql://postgres:puzzle-local@127.0.0.1:55432/puzzle"
 DEFAULT_MODEL = "text-embedding-3-small"
 
 
@@ -51,7 +50,7 @@ def _embed(texts: list[str], model: str) -> list[list[float]]:
 def ingest_rules() -> int:
     """Atomically refresh the configured model's index and return its passage count."""
     model = setting("OPENAI_EMBEDDING_MODEL", DEFAULT_MODEL)
-    with psycopg.connect(setting("LAB_DATABASE_URL", DEFAULT_DATABASE_URL)) as db:
+    with psycopg.connect(database_url()) as db:
         # Serialize imports, including first-run DDL, while readers see the last committed index.
         db.execute("SELECT pg_advisory_xact_lock(hashtext('puzzle.rulebook.ingest'))")
         passages = parse_passages(RULEBOOK.read_text(encoding="utf-8"))
@@ -85,7 +84,7 @@ def search_rules(query: str) -> list[dict]:
         raise ValueError("The rule search query cannot be empty.")
     model = setting("OPENAI_EMBEDDING_MODEL", DEFAULT_MODEL)
     vector, = _embed([query], model)
-    with psycopg.connect(setting("LAB_DATABASE_URL", DEFAULT_DATABASE_URL), row_factory=dict_row) as db:
+    with psycopg.connect(database_url(), row_factory=dict_row) as db:
         try:
             rows = db.execute("""
                 SELECT id, text, source FROM rule_passages WHERE model = %s

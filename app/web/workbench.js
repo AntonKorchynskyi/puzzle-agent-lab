@@ -76,7 +76,7 @@ function choose(level) {
 async function step(direction, version) {
   if (generation !== version || won) return;
   const before = player;
-  const result = await json("/api/fixtures/" + fixture.id + "/move", {
+  const result = await json(fixture.moveUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...player, direction }),
@@ -160,7 +160,7 @@ $("solve").onclick = async () => {
   const selection = fixtureSelection;
   $("solve").disabled = true;
   try {
-    const report = await json("/api/fixtures/" + fixture.id + "/solve");
+    const report = await json(fixture.solveUrl);
     if (selection !== fixtureSelection) return;
     displayCheck("reachable", report.exit_reachable, report.exit_reachable);
     displayCheck("keyless", report.keyless_exit_reachable, !report.keyless_exit_reachable);
@@ -190,8 +190,28 @@ $("reset").onclick = reset;
 $("help").onclick = () => $("instructions").showModal();
 document.querySelectorAll("[data-icon]").forEach(item => item.prepend(sprite(item.dataset.icon)));
 
+async function playApproved(runId) {
+  const base = "/api/runs/" + encodeURIComponent(runId);
+  const response = await fetch(base + "/level");
+  const level = await response.json();
+  if (!response.ok) throw new Error(typeof level.detail === "string" ? level.detail : "This run has no approved level.");
+  document.querySelector(".picker").hidden = true;
+  $("intro").textContent = "Play the draft you approved. Can you reach the exit without the key?";
+  $("approved").hidden = false;
+  $("approved-version").textContent = "Approved " + level.version;
+  $("approved-digest").textContent = "SHA-256 " + level.sha256;
+  $("approved-run").href = "/designer?run=" + level.run_id;
+  document.title = "Approved " + level.version + " · Puzzle Agent Lab";
+  $("map").tabIndex = 0;
+  choose({ ...level, id: level.run_id, name: "Approved " + level.version, moveUrl: base + "/move", solveUrl: base + "/solve" });
+}
+
 async function init() {
-  const levels = await json("/api/fixtures");
+  const runId = new URLSearchParams(location.search).get("run");
+  if (runId) return playApproved(runId);
+  const levels = (await json("/api/fixtures")).map(level => ({
+    ...level, moveUrl: "/api/fixtures/" + level.id + "/move", solveUrl: "/api/fixtures/" + level.id + "/solve",
+  }));
   for (const level of levels) {
     const label = document.createElement("label");
     label.className = "choice";
