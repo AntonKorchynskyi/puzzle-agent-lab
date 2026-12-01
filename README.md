@@ -1,6 +1,6 @@
 # Puzzle Agent Lab
 
-**Status: Steps 1 through 3 are implemented.** Play the fixtures, follow a designer run, or trace a retrieved rule through a separate reviewer's playtest. Fixture play and the direct scripted demo work offline.
+**Status: Steps 1 through 4 are implemented.** Play the fixtures, follow a designer run through rule retrieval and a separate reviewer's playtest, then approve, change, or reject the draft and play exactly what you approved. Fixture play works offline. Designer runs keep their state in a local PostgreSQL database.
 
 ## Play Step 1
 
@@ -18,29 +18,33 @@ Open [the local workbench](http://127.0.0.1:8000). Choose **Door bypass**, click
 
 Read [the movement rules](app/game/rules.py) first, then [the breadth-first solver](app/game/solver.py). The manual controls and replay both use the same move endpoint. The solver calls that same Python movement function and remembers whether each visited position was reached with the key.
 
-## Watch the Step 2 designer
+## Start the lab database
 
-Open **Level designer** from the workbench. Leave **Scripted repair demo** selected and click **Start run**. Expand the first local solver call to see the keyless route through (5,3). Compare the draft rows and the two SHA-256 digests. The second draft seals the crossing and earns **Tested candidate**.
-
-For a live run, add `OPENAI_KEY` to a local `.env` in the repository root. Optionally set `OPENAI_CHAT_MODEL` (default `gpt-4.1-mini`). Select **Live OpenAI designer**, enter your request, and start the run. Each live run makes billed model calls. Configuration is read when the run starts. To use a second port alongside the original workbench, run:
-
-```powershell
-.\.venv\Scripts\python -m uvicorn app.main:app --port 8001
-```
-
-Open [the designer on port 8001](http://127.0.0.1:8001/designer). The timeline updates while the agent works. Its URL reopens the saved evidence. Under `workspaces/<run_id>/`, read `plan.md`, the numbered JSON files in `drafts/` and `reports/`, and the ordered `events.jsonl`. Both the workspace directory and `.env` are Git-ignored. Let the server finish an active run before stopping it.
-
-Read [the designer loop](app/agents/designer.py) first. The scripted chat model supplies repeatable tool choices to the same Deep Agents loop as the OpenAI client. The [workspace code](app/workflow/workspace.py) freezes the actual bytes, runs the solver against them, and enforces the two-revision limit.
-
-## Trace a Step 3 review
-
-Install the updated dependencies using the setup above. Start Docker Desktop and create the lab database once. The container listens on localhost and keeps its data in a named volume.
+Designer runs keep their workflow checkpoints, review decisions, and publications in PostgreSQL. Rule search uses the same database. Start Docker Desktop and create the database container once. It listens on localhost and keeps its data in a named volume.
 
 ```powershell
 docker run --name puzzle-step3-pg -d -p 127.0.0.1:55432:5432 -e POSTGRES_DB=puzzle -e POSTGRES_PASSWORD=puzzle-local -v puzzle-step3-data:/var/lib/postgresql/data pgvector/pgvector:pg17
 ```
 
-On later visits, use `docker start puzzle-step3-pg` if the container has stopped. With `OPENAI_KEY` in your local `.env`, ingest the rulebook. Repeating ingestion refreshes changed passages and removes deleted ones. The default embedding model is `text-embedding-3-small`. Set `OPENAI_EMBEDDING_MODEL` and ingest again to use another model. To use an existing local pgvector database, set `LAB_DATABASE_URL` to its PostgreSQL connection URL.
+On later visits, use `docker start puzzle-step3-pg` if the container has stopped. The app creates its tables on first use. To use another PostgreSQL database with the vector extension, set `LAB_DATABASE_URL` to its connection URL. Without a database, fixture play still works and the designer reports that PostgreSQL is unavailable.
+
+## Watch the Step 2 designer
+
+Start the app on port 8001 alongside the original workbench, then open [the designer](http://127.0.0.1:8001/designer).
+
+```powershell
+.\.venv\Scripts\python -m uvicorn app.main:app --port 8001
+```
+
+Leave **Scripted repair demo** selected and click **Start run**. Expand the first local solver call to see the keyless route through (5,3). Compare the draft rows and the two SHA-256 digests. The second draft seals the crossing and waits for your review.
+
+For a live run, add `OPENAI_KEY` to a local `.env` in the repository root. Optionally set `OPENAI_CHAT_MODEL` (default `gpt-4.1-mini`). Select **Live OpenAI designer**, enter your request, and start the run. Each live run makes billed model calls. Configuration is read when the run starts. The timeline updates while the agent works, and its URL reopens the saved evidence. Under `workspaces/<run_id>/`, read `plan.md`, the numbered JSON files in `drafts/` and `reports/`, and the ordered `events.jsonl`. Both the workspace directory and `.env` are Git-ignored.
+
+Read [the designer](app/agents/designer.py) first. Each design round runs the Deep Agents loop until it freezes the next numbered draft. The scripted chat model supplies repeatable tool choices to the same loop as the OpenAI client. The [workspace code](app/workflow/workspace.py) freezes the actual bytes and refuses to change a numbered file once written.
+
+## Trace a Step 3 review
+
+With `OPENAI_KEY` in your local `.env`, ingest the rulebook. Repeating ingestion refreshes changed passages and removes deleted ones. The default embedding model is `text-embedding-3-small`. Set `OPENAI_EMBEDDING_MODEL` and ingest again to use another model.
 
 ```powershell
 .\.venv\Scripts\python -m app.tools.retrieval
@@ -58,19 +62,33 @@ Open the [Step 3 designer](http://127.0.0.1:8011/designer). Choose **Scripted re
 
 ![The reviewed demo's timeline. The MCP rule search lists door-01 first, and the v001 assignment, A2A artifact, and revise decision share one task ID and SHA-256 digest.](docs/images/review-trace.png)
 
-If the reviewer, the MCP server, or the rule search is unavailable, or a frozen draft no longer matches its digest, the run stops with the reason under **Run failed**. No report is saved for that draft. The three services default to ports 8011 through 8013. To run them elsewhere, set `LAB_MCP_URL` (for example `http://127.0.0.1:8012/mcp`) and `LAB_REVIEWER_URL` in the environment of every service window.
+If the reviewer, the MCP server, or the rule search is unavailable, or a frozen draft no longer matches its digest, the run stops with the reason under **Run stopped**. No report is saved for that draft. Fix the cause and click **Resume run** to continue from the last checkpoint. The three services default to ports 8011 through 8013. To run them elsewhere, set `LAB_MCP_URL` (for example `http://127.0.0.1:8012/mcp`) and `LAB_REVIEWER_URL` in the environment of every service window.
 
-Read [the A2A reviewer](app/agents/reviewer.py) alongside [the MCP tool server](app/tools/mcp_server.py). The reviewer delegates the proof to the deterministic Python solver. Its live model can explain the evidence. Python decides the verdict. The local reviewer keeps its A2A tasks in memory for this step. Completed evidence is saved in the run workspace.
+Read [the A2A reviewer](app/agents/reviewer.py) alongside [the MCP tool server](app/tools/mcp_server.py). The reviewer delegates the proof to the deterministic Python solver. Its live model can explain the evidence. Python decides the verdict. The local reviewer keeps its A2A tasks in memory. Completed evidence is saved in the run workspace and the `lab.reviews` table.
+
+## Decide what ships in Step 4
+
+Run the scripted repair demo on any of the designer ports above. When `v002` passes its playtest, the run pauses under **Human review**. The panel shows the grid, both solver checks, the winning route, your request, the digest, and how many revisions remain. Note the run ID and digest, stop the app with Ctrl+C, start it again, and reopen the same URL. The run is still waiting on the same `v002`. Reopening it makes no model calls.
+
+![The paused run after a restart. The Human review panel shows v002, both solver checks, the winning route, the digest, and the Approve, Request changes and Reject buttons.](docs/images/human-review.png)
+
+- **Approve** publishes exactly that version and digest. Click **Play approved level** to play it in the workbench, which reads the stored bytes and checks the digest first.
+- **Request changes** needs a note. The note goes to the designer, uses one revision, and the new draft needs its own playtest and approval. In the scripted demo, `v003` is the third and last draft, so another change request ends the run with **Revision limit reached**.
+- **Reject** ends the run unpublished.
+
+Choose **Scripted revision-limit demo** to watch three failing drafts end the run. A run can publish at most one draft, a repeated decision is reused, and a decision for a draft that is not awaiting review is refused.
+
+Read [the graph](app/workflow/graph.py), starting with `after_playtest` and `after_review`. LangGraph checkpoints the state after every node in the `graph` schema, keyed by run ID. [Decisions and publication](app/workflow/publication.py) live in the `lab` schema, next to the run, draft, and review records. If the app stops between recording a decision and finishing publication, it applies that decision on the next start.
 
 ### Run the checks
 
-The unit tests use Python's standard library. Run them from the repository root.
+Run the unit tests from the repository root. Without a database, the workflow tests are skipped.
 
 ```powershell
 .\.venv\Scripts\python -m unittest discover -s tests -v
 ```
 
-Offline tests also drive the scripted designer through the real A2A reviewer and MCP server in process. To include the PostgreSQL and end-to-end protocol checks, start and ingest the services above, then set the following variables in the test terminal before running the same suite. The protocol check makes one billed embedding request. It exercises both draft versions and a rejected digest.
+Offline tests drive design rounds through the real A2A reviewer and MCP server in process. To include the PostgreSQL workflow tests and the end-to-end service check, start the database and the Step 3 services, ingest the rules, then set these variables in the test terminal before running the same suite. The service check makes one billed embedding request. It runs the reviewed repair, approves `v002`, plays its digest, and rejects a wrong digest.
 
 ```powershell
 $env:PUZZLE_TEST_DATABASE_URL = 'postgresql://postgres:puzzle-local@127.0.0.1:55432/puzzle'

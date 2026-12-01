@@ -14,6 +14,10 @@ def setting(name: str, default=None):
     return os.getenv(name) or dotenv_values(ROOT / ".env", interpolate=False).get(name) or default
 
 
+def database_url() -> str:
+    return setting("LAB_DATABASE_URL", "postgresql://postgres:puzzle-local@127.0.0.1:55432/puzzle")
+
+
 def live_model():
     from deepagents.profiles import GeneralPurposeSubagentProfile, HarnessProfile, register_harness_profile
     from langchain_openai import ChatOpenAI

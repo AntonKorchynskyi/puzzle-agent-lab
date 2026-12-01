@@ -1,6 +1,6 @@
 # Five steps to a working Puzzle Agent Lab
 
-**Status: Steps 1 through 3 implemented.** The [README](../README.md) has the verified setup, launch, and test commands. Steps 4 and 5 are planned. All five use the request “Make a maze where I must collect the key before reaching the exit.” The [architecture walkthrough](architecture.md) gives the exact grids and routes.
+**Status: Steps 1 through 4 implemented.** The [README](../README.md) has the verified setup, launch, and test commands. Step 5 is planned. All five use the request “Make a maze where I must collect the key before reaching the exit.” The [architecture walkthrough](architecture.md) gives the exact grids and routes.
 
 When you say **Build step N**, read `AGENTS.md` and this plan, implement that step, add unit tests, and run its acceptance checks. Update the README with the status and verified commands. At handoff, report what works, how to try it, and which code to read first.
 
@@ -73,10 +73,10 @@ When you say **Build step N**, read `AGENTS.md` and this plan, implement that st
 
 **Acceptance checks**
 
-- [ ] Restart restores the pending `v002` interrupt, plan, reports, and revision count. Reopening the run incurs zero new model calls. Approve makes exactly that digest playable.
-- [ ] Request changes delivers the note to the designer and uses one remaining revision. The new draft needs its own solver result and approval. Reject ends the run unpublished.
-- [ ] A failing initial draft plus two failing revisions ends in `revision_limit`. A passing third draft can be approved. Asking for another change on that draft ends the run unpublished.
-- [ ] Tests cover stale decisions, duplicate approval, and a restart between recording a decision and finishing publication. A run produces at most one publication, and play always identifies the version the human approved.
+- [x] Restart restores the pending `v002` interrupt, plan, reports, and revision count. Reopening the run incurs zero new model calls. Approve makes exactly that digest playable.
+- [x] Request changes delivers the note to the designer and uses one remaining revision. The new draft needs its own solver result and approval. Reject ends the run unpublished.
+- [x] A failing initial draft plus two failing revisions ends in `revision_limit`. A passing third draft can be approved. Asking for another change on that draft ends the run unpublished.
+- [x] Tests cover stale decisions, duplicate approval, and a restart between recording a decision and finishing publication. A run produces at most one publication, and play always identifies the version the human approved.
 
 ## 5. Start the local lab and read the whole timeline
 
