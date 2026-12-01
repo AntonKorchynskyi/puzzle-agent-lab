@@ -1,6 +1,6 @@
 # Five steps to a working Puzzle Agent Lab
 
-**Status: Documentation only.** Each step ends with something you can do in the browser. All five use the request “Make a maze where I must collect the key before reaching the exit.” The [architecture walkthrough](architecture.md) gives the exact grids and routes. All commands below are planned until the corresponding step verifies them.
+**Status: Step 1 implemented.** The [README](../README.md) has the verified Step 1 setup, launch, and test commands. Steps 2 through 5 are planned. All five use the request “Make a maze where I must collect the key before reaching the exit.” The [architecture walkthrough](architecture.md) gives the exact grids and routes.
 
 When you say **Build step N**, read `AGENTS.md` and this plan, implement that step, add unit tests, and run its acceptance checks. Update the README with the status and verified commands. At handoff, report what works, how to try it, and which code to read first.
 
@@ -10,18 +10,18 @@ When you say **Build step N**, read `AGENTS.md` and this plan, implement that st
 
 **Scope.** Build a minimal FastAPI page with a fixture picker, movement controls, key indicator, reset, and solver route replay. Validate five rows of five legal tiles and exactly one start, key, door, and exit. Use the same Python move function for manual play and breadth-first search. Record positions and key possession separately. Hand-write `bypass.json` from `v001`, `valid.json` from `v002`, and `unreachable.json` from `v002` by also walling off (3,4) and (4,5).
 
-**Likely files.** `app/main.py`, `app/game/rules.py`, `app/game/solver.py`, `app/web/`, `fixtures/`, `pyproject.toml`, `tests/test_rules.py`, and `tests/test_solver.py`. Read `rules.py` first.
+**Files.** `app/main.py`, `app/game/rules.py`, `app/game/solver.py`, `app/web/`, `fixtures/`, `requirements.txt`, and `tests/`. Read `rules.py` first.
 
 **Prerequisites.** Python and the Step 1 dependencies. The page, tests, and solver must run with `OPENAI_KEY` unset and without a database or model client.
 
-**Try it.** The planned launch command is `python -m uvicorn app.main:app`. Open the local page, choose the bypass fixture, press **Solve**, and replay → ↓ ↓ → → ↑ ↑ →. Reset and play that same route by hand. Switch to the valid fixture and try the route again.
+**Try it.** Start FastAPI with the README's launch command. Open the local page, choose **Door bypass**, press **Solve puzzle**, and replay → ↓ ↓ → → ↑ ↑ →. Reset and play that same route by hand. Switch to **Key required** and try the route again.
 
 **Acceptance checks**
 
-- [ ] On the bypass fixture, the solver reports a reachable exit and a keyless win. Both the replay and manual route end at the exit with an empty inventory.
-- [ ] On the valid fixture, the wall blocks the bottom-row crossing. ↑ ↑ → ↓ ↓ → → → collects the key and wins. The solver reports a reachable exit and no keyless win.
-- [ ] On the unreachable fixture, the exit has no accessible neighbor. The report shows an exhausted search, a false reachability result, and no winning route.
-- [ ] Unit tests cover malformed grids, bounds, walls, the locked door before and after pickup, revisiting a square with the key, and stable routes on repeated solves. Replaying every returned move through the play rules reproduces its verdict.
+- [x] On the bypass fixture, the solver reports a reachable exit and a keyless win. Both the replay and manual route end at the exit with an empty inventory.
+- [x] On the valid fixture, the wall blocks the bottom-row crossing. ↑ ↑ → ↓ ↓ → → → collects the key and wins. The solver reports a reachable exit and no keyless win.
+- [x] On the unreachable fixture, the exit has no accessible neighbor. The report shows an exhausted search, a false reachability result, and no winning route.
+- [x] Unit tests cover malformed grids, bounds, walls, the locked door before and after pickup, revisiting a square with the key, and stable routes on repeated solves. Replaying every returned move through the play rules reproduces its verdict.
 
 ## 2. Watch the designer use a tool
 
