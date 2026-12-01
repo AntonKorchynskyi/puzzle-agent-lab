@@ -17,12 +17,22 @@ class WorkbenchTests(unittest.TestCase):
     def setUp(self):
         self.page = self.browser.new_page()
         self.addCleanup(self.page.close)
-        self.page.goto("http://127.0.0.1:8000")
+        self.page.goto(os.getenv("LAB_URL", "http://127.0.0.1:8000"))
         expect(self.page.get_by_role("radio", name="Door bypass")).to_be_checked()
 
     def solve(self):
         self.page.get_by_role("button", name="Solve puzzle").click()
         expect(self.page.locator("#evidence")).to_be_visible()
+
+    def test_scripted_designer_shows_versioned_solver_evidence(self):
+        self.page.get_by_role("link", name="Level designer").click()
+        self.page.get_by_role("button", name="Start run").click()
+        expect(self.page.locator("#status")).to_have_text("Tested candidate", timeout=15000)
+        self.page.get_by_text("Local solver call · v001", exact=True).click()
+        expect(self.page.get_by_text("40 states visited. Keyless route found.")).to_be_visible()
+        expect(self.page.locator("pre.draft")).to_have_count(2)
+        self.page.reload()
+        expect(self.page.locator("#status")).to_have_text("Tested candidate")
 
     def test_replay_and_keyboard_both_win_without_key(self):
         self.solve()

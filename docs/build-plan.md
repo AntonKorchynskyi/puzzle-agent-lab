@@ -1,6 +1,6 @@
 # Five steps to a working Puzzle Agent Lab
 
-**Status: Step 1 implemented.** The [README](../README.md) has the verified Step 1 setup, launch, and test commands. Steps 2 through 5 are planned. All five use the request “Make a maze where I must collect the key before reaching the exit.” The [architecture walkthrough](architecture.md) gives the exact grids and routes.
+**Status: Steps 1 and 2 implemented.** The [README](../README.md) has the verified setup, launch, and test commands. Steps 3 through 5 are planned. All five use the request “Make a maze where I must collect the key before reaching the exit.” The [architecture walkthrough](architecture.md) gives the exact grids and routes.
 
 When you say **Build step N**, read `AGENTS.md` and this plan, implement that step, add unit tests, and run its acceptance checks. Update the README with the status and verified commands. At handoff, report what works, how to try it, and which code to read first.
 
@@ -37,9 +37,9 @@ When you say **Build step N**, read `AGENTS.md` and this plan, implement that st
 
 **Acceptance checks**
 
-- [ ] A live run shows the request, plan, immutable draft reference, actual local solver call, evidence, and the resulting next action with one run ID.
-- [ ] The scripted run saves two distinct drafts and reports. The second draft closes (5,3). The first remains readable and retains its original digest.
-- [ ] Tests cover draft numbering, run isolation, and stopping after the third failing draft. With no API key, fixture play works and the live request form reports the missing setting.
+- [x] A live run shows the request, plan, immutable draft reference, actual local solver call, evidence, and the resulting next action with one run ID.
+- [x] The scripted run saves two distinct drafts and reports. The second draft closes (5,3). The first remains readable and retains its original digest.
+- [x] Tests cover draft numbering, run isolation, and stopping after the third failing draft. With no API key, fixture play works and the live request form reports the missing setting.
 
 ## 3. Retrieve a rule and delegate a playtest
 

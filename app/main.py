@@ -1,13 +1,17 @@
 import json
 from pathlib import Path
+from typing import Literal
+from uuid import UUID
 
-from fastapi import FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictBool
 
 from .game.rules import Direction, Grid, State, move
 from .game.solver import Report, solve
+from .settings import ROOT, MissingAPIKey, live_model
+from .workflow.workspace import Workspace, read_run
 
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -61,3 +65,36 @@ def play_move(fixture_id: str, request: MoveRequest):
 @app.get("/api/fixtures/{fixture_id}/solve")
 def solve_fixture(fixture_id: str) -> Report:
     return solve(get_grid(fixture_id))
+
+
+class DesignRequest(BaseModel):
+    request: str = Field(min_length=1, max_length=4000)
+    mode: Literal["live", "scripted"]
+
+
+@app.get("/designer")
+def designer_page():
+    return FileResponse(WEB / "designer.html")
+
+
+@app.post("/api/runs", status_code=202)
+def start_run(body: DesignRequest, tasks: BackgroundTasks):
+    from .agents.designer import run_designer, scripted_model
+
+    if not body.request.strip():
+        raise HTTPException(422, "Describe the puzzle you want to design.")
+    try:
+        model = live_model() if body.mode == "live" else scripted_model()
+    except MissingAPIKey as error:
+        raise HTTPException(422, str(error)) from error
+    run = Workspace(ROOT / "workspaces", body.request.strip(), body.mode)
+    tasks.add_task(run_designer, run, model)
+    return {"run_id": run.path.name}
+
+
+@app.get("/api/runs/{run_id}")
+def get_run(run_id: UUID):
+    path = ROOT / "workspaces" / run_id.hex
+    if not (path / "request.json").is_file():
+        raise HTTPException(404, "Run not found.")
+    return read_run(path)
