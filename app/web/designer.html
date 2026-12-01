@@ -17,6 +17,7 @@
         <label for="mode">Designer</label>
         <select id="mode">
           <option value="scripted:repair">Scripted repair demo</option>
+          <option value="scripted:first-pass">Scripted first-pass demo</option>
           <option value="scripted:limit">Scripted revision-limit demo</option>
           <option value="live">Live OpenAI designer</option>
         </select>
@@ -31,6 +32,12 @@
       <section class="panel inspector"><h2>Run timeline</h2>
         <p id="status" role="status">Start a run to inspect the drafts and solver calls.</p>
         <p id="location"></p>
+        <dl class="usage" id="usage" hidden>
+          <div><dt>Duration</dt><dd id="usage-duration"></dd></div>
+          <div><dt>Tokens</dt><dd id="usage-tokens"></dd></div>
+          <div><dt>Estimated cost</dt><dd id="usage-cost"></dd><dd class="muted" id="usage-rates"></dd></div>
+          <div class="wide"><dt>Calls</dt><dd id="usage-calls"></dd></div>
+        </dl>
         <div id="outcome" hidden><p id="outcome-text"></p><a class="button primary" id="play" hidden>Play approved level</a><button class="primary" id="resume" hidden>Resume run</button></div>
         <section id="review" class="review" hidden aria-labelledby="review-title">
           <h3 id="review-title">Human review</h3>

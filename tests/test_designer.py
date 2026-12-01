@@ -48,7 +48,8 @@ class DesignRoundTests(unittest.TestCase):
             raw = (self.files.path / "drafts" / f"{draft['version']}.json").read_bytes()
             self.assertEqual(draft["sha256"], hashlib.sha256(raw).hexdigest())
             self.assertEqual(list(read_draft(self.files.path, **draft)), rows)
-        self.assertEqual([e["action"] for e in self.files.events()], ["save_plan", "submit_draft", "submit_draft"])
+        self.assertEqual([e["action"] for e in self.files.events() if e["action"] != "call"],
+                         ["save_plan", "submit_draft", "submit_draft"])
 
     def test_round_ends_when_the_draft_is_frozen(self):
         model = scripted_round("repair", 0, reviewed=False)

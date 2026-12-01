@@ -13,8 +13,11 @@ from threading import Lock
 
 from app.game.rules import Grid
 from app.game.solver import solve
+from app.telemetry import now
 
 VERSION = re.compile(r"v00[1-3]")
+_log_locks: dict[Path, Lock] = {}
+_registry = Lock()
 
 
 def encode(data) -> bytes:
@@ -40,7 +43,9 @@ def read_draft(run_path: Path, version: str, sha256: str) -> tuple[str, ...]:
 class RunFiles:
     def __init__(self, path: Path):
         self.path = path
-        self._log = Lock()
+        with _registry:
+            # One lock per run directory, shared by every RunFiles that writes its event log.
+            self._log = _log_locks.setdefault(path.resolve(), Lock())
 
     @classmethod
     def create(cls, root: Path, run_id: str, metadata: dict) -> "RunFiles":
@@ -59,7 +64,7 @@ class RunFiles:
     def record(self, action: str, /, **details):
         if "action" in details:
             raise ValueError("Event details cannot replace the event action.")
-        line = json.dumps({"action": action, **details}) + "\n"
+        line = json.dumps({"action": action, "at": now(), **details}) + "\n"
         with self._log, (self.path / "events.jsonl").open("a", encoding="utf-8") as log:
             log.write(line)
 

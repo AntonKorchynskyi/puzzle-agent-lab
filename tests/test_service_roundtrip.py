@@ -33,7 +33,8 @@ class LocalServiceTests(unittest.IsolatedAsyncioTestCase):
             passages = next(e["passages"] for e in events if e["action"] == "search_rules")
             self.assertIn(("door-01", "rulebook/game.md"), [(p["id"], p["source"]) for p in passages])
             for version, verdict in (("v001", "fail"), ("v002", "pass")):
-                draft, assignment, call, artifact, decision = [e for e in events if e.get("version") == version]
+                draft, assignment, call, artifact, decision = [
+                    e for e in events if e.get("version") == version and e["action"] != "call"]
                 self.assertEqual(assignment["rule_ids"], [p["id"] for p in passages])
                 self.assertEqual(call["arguments"]["sha256"], draft["sha256"])
                 self.assertEqual(call["result"]["sha256"], artifact["sha256"])

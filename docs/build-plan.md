@@ -1,6 +1,6 @@
 # Five steps to a working Puzzle Agent Lab
 
-**Status: Steps 1 through 4 implemented.** The [README](../README.md) has the verified setup, launch, and test commands. Step 5 is planned. All five use the request “Make a maze where I must collect the key before reaching the exit.” The [architecture walkthrough](architecture.md) gives the exact grids and routes.
+**Status: All five steps implemented.** The [README](../README.md) has the verified setup, launch, and test commands. All five use the request “Make a maze where I must collect the key before reaching the exit.” The [architecture walkthrough](architecture.md) gives the exact grids and routes.
 
 When you say **Build step N**, read `AGENTS.md` and this plan, implement that step, add unit tests, and run its acceptance checks. Update the README with the status and verified commands. At handoff, report what works, how to try it, and which code to read first.
 
@@ -92,7 +92,7 @@ When you say **Build step N**, read `AGENTS.md` and this plan, implement that st
 
 **Acceptance checks**
 
-- [ ] Execute the documented setup, startup, ingestion, play, and demo commands from a fresh checkout. Verify fixture play with no key and a live end-to-end run with a key. Mark commands verified in the README only after they work.
-- [ ] Both demo runs show ordered calls, observable results, duration, draft history, solver routes, review decision, and the published version. The repaired run preserves the failing report alongside the passing one.
-- [ ] The local trace shows model and embedding usage and estimated cost. Unit tests cover unique-call totals, zero-cost local tools, and incomplete usage or rates. Credentials stay out of the trace.
-- [ ] Stop and restart Compose while a run awaits review, retaining volumes. Resume the same run, approve it, and play the approved version. Run the unit, integration, and browser checks against the completed stack.
+- [x] Execute the documented setup, startup, ingestion, play, and demo commands from a fresh checkout. Verify fixture play with no key and a live end-to-end run with a key. Mark commands verified in the README only after they work.
+- [x] Both demo runs show ordered calls, observable results, duration, draft history, solver routes, review decision, and the published version. The repaired run preserves the failing report alongside the passing one.
+- [x] The local trace shows model and embedding usage and estimated cost. Unit tests cover unique-call totals, zero-cost local tools, and incomplete usage or rates. Credentials stay out of the trace.
+- [x] Stop and restart Compose while a run awaits review, retaining volumes. Resume the same run, approve it, and play the approved version. Run the unit, integration, and browser checks against the completed stack.

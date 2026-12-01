@@ -44,6 +44,18 @@ class ReviewWorkflowTests(WorkflowCase):
         self.assertEqual((level["version"], level["sha256"]), ("v002", before["review"]["sha256"]))
         self.assertEqual(level["rows"], tuple(before["review"]["rows"]))
 
+    def test_graph_transitions_are_traced_in_order(self):
+        run_id = self.start()
+        view = self.runner.view(run_id)
+        nodes = [(e["name"], e["status"]) for e in view["events"] if e.get("kind") == "node"]
+        self.assertEqual(nodes, [("design", "ok"), ("playtest", "ok"), ("revise", "ok"), ("design", "ok"),
+                                 ("playtest", "ok"), ("human_review", "paused")])
+        self.assertEqual(view["usage"]["calls"]["node"], 6)
+        self.assertTrue(view["usage"]["complete"])
+        self.decide(run_id, "approve")
+        nodes = [e["name"] for e in self.runner.view(run_id)["events"] if e.get("kind") == "node"]
+        self.assertEqual(nodes[-2:], ["human_review", "publish"])
+
     def test_request_changes_delivers_the_note_and_needs_a_new_review(self):
         run_id = self.start()
         note = "Wall off the southwest corner."
@@ -144,7 +156,7 @@ class ReviewWorkflowTests(WorkflowCase):
             run_id = self.start()
             stopped = self.runner.view(run_id)
             self.assertEqual(stopped["status"], "stopped")
-            self.assertEqual(stopped["events"][-1], {"action": "stopped", "reason": "Solver offline."})
+            self.assertEqual({**stopped["events"][-1], "at": None}, {"action": "stopped", "at": None, "reason": "Solver offline."})
             self.runner.resume(run_id)
             resumed = self.wait(run_id)
         self.assertEqual(resumed["status"], "awaiting_review")

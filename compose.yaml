@@ -1,0 +1,65 @@
+# The whole lab on one machine: the app and designer, the A2A reviewer, the MCP tools and
+# PostgreSQL with pgvector. Only the app is published, on localhost. Data lives in two volumes.
+name: puzzle-agent-lab
+
+x-lab-service: &lab-service
+  build: .
+  image: puzzle-agent-lab:local
+  restart: unless-stopped
+  environment:
+    LAB_DATABASE_URL: postgresql://postgres:puzzle-local@db:5432/puzzle
+    LAB_MCP_URL: http://mcp:8012/mcp
+    LAB_MCP_ALLOWED_HOSTS: mcp:*
+    LAB_REVIEWER_URL: http://reviewer:8013
+    # Read from the shell or from .env next to this file. Empty keeps fixture play and scripted demos working.
+    OPENAI_KEY: ${OPENAI_KEY:-}
+    OPENAI_CHAT_MODEL: ${OPENAI_CHAT_MODEL:-gpt-4.1-mini}
+    OPENAI_EMBEDDING_MODEL: ${OPENAI_EMBEDDING_MODEL:-text-embedding-3-small}
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: puzzle
+      POSTGRES_PASSWORD: puzzle-local
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d puzzle"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  mcp:
+    <<: *lab-service
+    command: ["uvicorn", "app.tools.mcp_server:app", "--host", "0.0.0.0", "--port", "8012"]
+    volumes:
+      - workspaces:/lab/workspaces:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+  reviewer:
+    <<: *lab-service
+    command: ["uvicorn", "app.agents.reviewer:app", "--host", "0.0.0.0", "--port", "8013"]
+    depends_on:
+      - mcp
+
+  app:
+    <<: *lab-service
+    ports:
+      - "127.0.0.1:${LAB_PORT:-8000}:8000"
+    volumes:
+      - workspaces:/lab/workspaces
+    depends_on:
+      db:
+        condition: service_healthy
+      mcp:
+        condition: service_started
+      reviewer:
+        condition: service_started
+
+volumes:
+  database:
+  workspaces:

@@ -41,7 +41,7 @@ class LocalServices:
     def use_local_services(self, root: Path):
         for patcher in (
             patch.object(mcp_server, "ROOT", root),
-            patch.object(retrieval, "search_rules", return_value=PASSAGES),
+            patch.object(retrieval, "search_rules", return_value={"passages": PASSAGES, "calls": []}),
             patch.object(protocol, "mcp_session", new=in_memory_session),
             patch.object(review_client, "AsyncClient", side_effect=local_reviewer),
         ):
@@ -68,7 +68,7 @@ class ReviewedRoundTests(LocalServices, unittest.TestCase):
         state = self.first_draft()
         self.assertEqual(state["rule_ids"], ["door-01", "win-01"])
         evidence, artifact = delegate_playtest(self.files, state)
-        events = self.files.events()
+        events = [e for e in self.files.events() if e["action"] != "call"]
         self.assertEqual([e["action"] for e in events], [
             "search_rules", "save_plan", "submit_draft", "review_assignment", "review_tool", "review_artifact"])
         search, _, draft, assignment, call, result = events
@@ -124,7 +124,7 @@ class ReviewedWorkflowTests(LocalServices, WorkflowCase):
         run_id = self.start(reviewed=True)
         data = self.runner.view(run_id)
         self.assertEqual(data["status"], "awaiting_review", data["events"][-1])
-        events = data["events"]
+        events = [e for e in data["events"] if e["action"] != "call"]
         self.assertEqual(events[0]["passages"][0]["id"], "door-01")
         task_ids = set()
         for version, verdict, decision in (("v001", "fail", "revise"), ("v002", "pass", "tested_candidate")):

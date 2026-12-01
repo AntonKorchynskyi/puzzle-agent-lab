@@ -114,7 +114,7 @@ def solve_fixture(fixture_id: str) -> Report:
 class DesignRequest(BaseModel):
     request: str = Field(min_length=1, max_length=4000)
     mode: Literal["live", "scripted"]
-    script: Literal["repair", "limit"] = "repair"
+    script: Literal["repair", "first-pass", "limit"] = "repair"
     reviewed: bool = False
 
 

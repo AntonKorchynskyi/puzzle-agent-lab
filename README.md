@@ -1,6 +1,6 @@
 # Puzzle Agent Lab
 
-**Status: Steps 1 through 4 are implemented.** Play the fixtures, follow a designer run through rule retrieval and a separate reviewer's playtest, then approve, change, or reject the draft and play exactly what you approved. Fixture play works offline. Designer runs keep their state in a local PostgreSQL database.
+**Status: All five steps are implemented.** Play the fixtures, follow a designer run through rule retrieval and a separate reviewer's playtest, then approve, change, or reject the draft and play exactly what you approved. Each run's timeline shows its calls, durations, token usage, and estimated cost. Start everything with Docker Compose, or run the services one by one as each step below describes. Fixture play works offline.
 
 ## Play Step 1
 
@@ -110,13 +110,72 @@ $env:LAB_URL = 'http://127.0.0.1:8011'
 $env:LAB_REVIEW_SERVICES = '1'
 ```
 
-## Where the project is headed
+## Run the whole lab with Docker Compose
+
+Step 5 packages the app and designer, the A2A reviewer, the MCP tools, and PostgreSQL with pgvector. Start Docker Desktop. From a fresh checkout, optionally create a `.env` file in the repository root containing `OPENAI_KEY=` followed by your key. Without a key, fixture play and the scripted demos work, while rule search and live runs report the missing setting. Start the stack from the repository root.
+
+```powershell
+docker compose up --build -d
+```
+
+Open [the lab](http://127.0.0.1:8000). Only the app is published, on localhost port 8000. Set `LAB_PORT` before starting to use another port. With a key, ingest the rulebook once per embedding model.
+
+```powershell
+docker compose exec app python -m app.tools.retrieval
+```
+
+The database and run workspaces live in the `database` and `workspaces` volumes, so stopping and starting the stack keeps every run. `docker compose down` removes the containers and keeps the volumes. `docker compose down -v` deletes the volumes and every run with them.
+
+### Read the timeline
+
+Each run's timeline lists its events in order. Gray lines are calls: model, embedding, tool, A2A delegation, and graph node. Each shows its duration. Billed calls also show the reported input and output tokens and an estimated cost. The summary above the timeline adds up the duration, calls, tokens, and estimated cost. A call that appears in several places, such as the reviewer's model call inside its A2A artifact, counts once.
+
+![A live reviewed run: 8.3 seconds, 14,450 input and 395 output tokens, an estimated $0.00345, and an expanded model call showing its tokens, rate snapshot and estimate.](docs/images/timeline-usage.png)
+
+Costs use the rate snapshot in [app/rates.json](app/rates.json), currently `gpt-4.1-mini` and `text-embedding-3-small` in USD per million tokens. Scripted model calls are not billed. Local tools cost nothing. A billed call without reported usage, or with a model missing from the rate file, marks the estimate **Incomplete**. Edit the rate file when prices change. The trace records no prompts, headers, or keys. Read [the telemetry code](app/telemetry.py) to see where each record comes from.
+
+Compare the demos in the designer:
+
+- **Scripted first-pass demo**: `v001` passes its playtest and waits for review.
+- **Scripted repair demo**: the failing `v001` report and its keyless route stay in the timeline beside the passing `v002`.
+- **Live OpenAI designer**: billed model calls show their tokens and cost. Expand a call's line to compare its token counts with the rate snapshot.
+
+### Restart while a run waits for review
+
+Start the scripted repair demo and wait for **Human review · v002**. Stop and start the stack, keeping the volumes, then reload the run's URL. It is still waiting on the same `v002`. Approve it and play it.
+
+```powershell
+docker compose stop
+docker compose start
+```
+
+### Check the running stack
+
+Run the unit and integration tests inside the app container, against the stack's database and services. The service check makes one billed embedding request and needs the ingested rulebook.
+
+```powershell
+docker compose exec -e PUZZLE_TEST_DATABASE_URL=postgresql://postgres:puzzle-local@db:5432/puzzle -e PUZZLE_TEST_SERVICE_URL=http://localhost:8000 app python -m unittest discover -s tests
+```
+
+Run the end-to-end and browser checks from the host with the setup from Step 1 and Playwright from the checks above. `LAB_E2E_REVIEWED=1` sends the demos through rule search and the reviewer, and `LAB_E2E_LIVE=1` adds a billed live run. Both need a key.
+
+```powershell
+$env:LAB_E2E_URL = 'http://127.0.0.1:8000'
+$env:LAB_E2E_REVIEWED = '1'
+.\.venv\Scripts\python -m unittest discover -s tests/e2e -v
+$env:LAB_URL = 'http://127.0.0.1:8000'
+$env:LAB_REVIEW_SERVICES = '1'
+$env:BROWSER_CHANNEL = 'msedge'
+.\.venv\Scripts\python -m unittest discover -s tests/browser -v
+```
+
+## What the lab does
 
 “Make a maze where I must collect the key before reaching the exit.”
 
-Puzzle Agent Lab will turn that request into a playable 5×5 puzzle. The interesting part is what happens when the designer gets it almost right. In the example below, the door works and the key opens it, but a player can walk around the door along the bottom row. A separate reviewer plays the level with a Python solver and sends back the eight moves that prove it. The designer changes one square. You get to play the tested version after you approve it.
+Puzzle Agent Lab turns that request into a playable 5×5 puzzle. The interesting part is what happens when the designer gets it almost right. In the example below, the door works and the key opens it, but a player can walk around the door along the bottom row. A separate reviewer plays the level with a Python solver and sends back the eight moves that prove it. The designer changes one square. You get to play the tested version after you approve it.
 
-### What you'll see in later steps
+### What you'll see
 
 | On screen | What to look for in the example |
 | --- | --- |
@@ -127,7 +186,7 @@ Puzzle Agent Lab will turn that request into a playable 5×5 puzzle. The interes
 
 ## Where it runs
 
-The browser talks to FastAPI on your computer. The designer, reviewer, solver, rule search, PostgreSQL database, draft files, and timeline all run or live locally. Docker Compose will bring up the services together. During an AI run, prompts and tool results included in model calls go to OpenAI, as do texts sent for embeddings. Embeddings let the lab find a relevant rule even when the request uses different words.
+The browser talks to FastAPI on your computer. The designer, reviewer, solver, rule search, PostgreSQL database, draft files, and timeline all run or live locally. Docker Compose brings up the services together. During an AI run, prompts and tool results included in model calls go to OpenAI, as do texts sent for embeddings. Embeddings let the lab find a relevant rule even when the request uses different words.
 
 The backend reads `OPENAI_KEY` explicitly for live model calls and rule embeddings.
 
@@ -141,6 +200,6 @@ The backend reads `OPENAI_KEY` explicitly for live model calls and rule embeddin
 | 4. Decide what ships | Resume a paused LangGraph run, make a review decision, and play the exact approved draft. See what happens when the two revisions run out. |
 | 5. Run the whole lab | Start the local stack with Compose and inspect draft history, timings, token usage, and estimated cost from one timeline. |
 
-The planned full-stack command in Step 5 is `docker compose up --build`. It awaits implementation and verification.
+The full-stack command is `docker compose up --build -d`. See [Run the whole lab with Docker Compose](#run-the-whole-lab-with-docker-compose).
 
 Read the [architecture walkthrough](docs/architecture.md) to follow the bottom-row bypass from request to publication. Use the [five-step build plan](docs/build-plan.md) for the files, demos, and acceptance checks for each step.
