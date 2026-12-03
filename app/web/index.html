@@ -12,14 +12,18 @@
 <body>
   <header class="topbar"><div class="nav">
     <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Puzzle Agent Lab</div>
-    <nav><a class="help" href="/designer">Level designer</a><button class="help" id="help"><span aria-hidden="true">?</span> How to play</button></nav>
+    <nav><a class="help" href="/designer">Level designer</a><button class="help" id="help"><span aria-hidden="true">?</span><span class="help-label">How to play</span></button></nav>
   </div></header>
   <main>
     <h1>Puzzle workbench</h1>
-    <p class="intro" id="intro">Explore the maze. Can you reach the exit without picking up the key?</p>
-    <p class="approved" id="approved" hidden><strong id="approved-version"></strong> <code id="approved-digest"></code> <a id="approved-run">Open its run</a></p>
-    <fieldset class="picker"><legend>Fixture</legend><div id="fixtures"></div></fieldset>
-    <div class="layout">
+    <p class="intro" id="intro">Loading the latest approved maze…</p>
+    <p class="approved" id="approved" hidden><strong id="approved-version"></strong> <code id="approved-digest"></code> <a id="approved-run">Open its run</a> <a href="/designer">Generate another maze</a></p>
+    <section class="panel empty" id="empty" hidden aria-labelledby="empty-title">
+      <h2 id="empty-title">No maze yet</h2>
+      <p class="muted" id="empty-text">The AI designer has not produced an approved maze yet. Start a run in the level designer and approve a draft that passes its playtest. It will appear here, ready to play.</p>
+      <a class="button primary" href="/designer"><span aria-hidden="true">▷</span> Open the level designer</a>
+    </section>
+    <div class="layout" id="layout" hidden>
       <section class="panel board-panel" aria-labelledby="board-title">
         <div class="panel-heading">
           <h2 id="board-title">Game board</h2>
@@ -38,16 +42,16 @@
       <aside>
         <section class="panel solver" aria-labelledby="solver-title">
           <div class="panel-heading"><h2 id="solver-title"><span aria-hidden="true" class="terminal">&gt;_</span>Solver</h2></div>
-          <p class="muted">Test every reachable position, with and without the key.</p>
-          <dl class="checks">
-            <div><dt>Exit reachable</dt><dd id="reachable">Unchecked</dd></div>
-            <div><dt>Keyless exit reachable</dt><dd id="keyless">Unchecked</dd></div>
-          </dl>
-          <button id="solve" class="primary"><span aria-hidden="true">▷</span> Solve puzzle</button>
-          <div id="evidence" hidden>
+          <p class="muted">Stuck? The solver tests every reachable position, with and without the key.</p>
+          <details id="solution">
+            <summary><span id="solution-label">Show solution</span></summary>
+            <dl class="checks">
+              <div><dt>Exit reachable</dt><dd id="reachable">Unchecked</dd></div>
+              <div><dt>Keyless exit reachable</dt><dd id="keyless">Unchecked</dd></div>
+            </dl>
             <p id="verdict" role="status"></p>
             <div id="routes"></div>
-          </div>
+          </details>
         </section>
         <section class="panel controls" aria-labelledby="movement-title">
           <div><h2 id="movement-title">Movement</h2><p class="muted">Use the arrow keys<br>or the buttons.</p></div>
@@ -64,7 +68,7 @@
   <dialog id="instructions">
     <h2>How to play</h2>
     <p>Move one square at a time with the arrow keys or on-screen buttons. Walls block movement. Pick up the key to pass through the locked door.</p>
-    <p>Stepping on the exit ends the game, even with an empty inventory. Choose <strong>Solve puzzle</strong> to find out which routes exist. Each replay starts at the beginning.</p>
+    <p>Stepping on the exit ends the game, even with an empty inventory. Open <strong>Show solution</strong> to see which routes exist and replay one. Each replay starts at the beginning.</p>
     <form method="dialog"><button class="primary">Got it</button></form>
   </dialog>
 </body>

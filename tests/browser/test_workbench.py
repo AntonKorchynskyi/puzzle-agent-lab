@@ -1,9 +1,35 @@
-"""Run against the local app with Playwright and Chromium (or BROWSER_CHANNEL)."""
+"""Run against the local app with Playwright and Chromium (or BROWSER_CHANNEL).
+
+The app needs its database. Play tests publish scripted runs through the API.
+"""
 
 import os
+import time
 import unittest
 
 from playwright.sync_api import expect, sync_playwright
+
+BASE = os.getenv("LAB_URL", "http://127.0.0.1:8000")
+REQUEST = "Make a maze where I must collect the key before reaching the exit."
+
+
+def publish(api, script="repair") -> str:
+    """Approve a scripted run's first draft that passes its playtest. Returns the run ID."""
+    run_id = api.post("/api/runs", data={"request": REQUEST, "mode": "scripted", "script": script}).json()["run_id"]
+
+    def wait(status):
+        deadline = time.monotonic() + 30
+        while (run := api.get(f"/api/runs/{run_id}").json())["status"] != status:
+            if time.monotonic() > deadline:
+                raise AssertionError(f"Run {run_id} is {run['status']}, not {status}.")
+            time.sleep(.1)
+        return run
+
+    review = wait("awaiting_review")["review"]
+    api.post(f"/api/runs/{run_id}/decision",
+             data={"version": review["version"], "sha256": review["sha256"], "action": "approve"})
+    wait("published")
+    return run_id
 
 
 class WorkbenchTests(unittest.TestCase):
@@ -13,16 +39,22 @@ class WorkbenchTests(unittest.TestCase):
         cls.addClassCleanup(playwright.stop)
         cls.browser = playwright.chromium.launch(channel=os.getenv("BROWSER_CHANNEL"))
         cls.addClassCleanup(cls.browser.close)
+        cls.api = playwright.request.new_context(base_url=BASE)
+        cls.addClassCleanup(cls.api.dispose)
+        cls.repaired = publish(cls.api)
 
     def setUp(self):
         self.page = self.browser.new_page()
         self.addCleanup(self.page.close)
-        self.page.goto(os.getenv("LAB_URL", "http://127.0.0.1:8000"))
-        expect(self.page.get_by_role("radio", name="Door bypass")).to_be_checked()
+        self.page.goto(BASE)
 
-    def solve(self):
-        self.page.get_by_role("button", name="Solve puzzle").click()
-        expect(self.page.locator("#evidence")).to_be_visible()
+    def play(self, run_id):
+        self.page.goto(f"{BASE}/?run={run_id}")
+        expect(self.page.locator("#status")).to_have_text("Reach the flag to finish.")
+
+    def show_solution(self):
+        self.page.locator("#solution summary").click()
+        expect(self.page.locator("#verdict")).to_contain_text("states visited")
 
     def start_design(self, demo="Scripted repair demo"):
         self.page.get_by_role("link", name="Level designer").click()
@@ -52,7 +84,7 @@ class WorkbenchTests(unittest.TestCase):
         self.page.get_by_role("link", name="Play approved level").click()
         expect(self.page.locator("#approved-version")).to_have_text("Approved v002")
         expect(self.page.locator("#approved-digest")).to_have_text(digest)
-        expect(self.page.locator(".picker")).to_be_hidden()
+        expect(self.page.get_by_role("link", name="Generate another maze")).to_have_attribute("href", "/designer")
         for direction in ("Right", "Down", "Down", "Right"):
             self.page.keyboard.press(f"Arrow{direction}")
         expect(self.page.locator("#status")).to_have_text("That move is blocked.")
@@ -82,62 +114,72 @@ class WorkbenchTests(unittest.TestCase):
         expect(self.page.locator("#review")).to_be_hidden()
         expect(self.page.locator("#events pre.draft")).to_have_count(3)
 
-    def test_replay_and_keyboard_both_win_without_key(self):
-        self.solve()
-        expect(self.page.locator("#reachable")).to_have_text("Yes")
-        expect(self.page.locator("#keyless")).to_have_text("Yes")
-        self.page.get_by_role("button", name="Replay keyless route").click()
-        expect(self.page.locator("#status")).to_have_text("Exit reached without the key.")
-        self.page.get_by_role("button", name="Reset").click()
-        for direction in ("Right", "Down", "Down", "Right", "Right", "Up", "Up", "Right"):
-            self.page.keyboard.press(f"Arrow{direction}")
-        expect(self.page.locator("#status")).to_have_text("Exit reached without the key.")
-        expect(self.page.locator("#inventory")).to_have_text("Empty")
-        expect(self.page.locator("#moves")).to_have_text("08")
+    def test_empty_state_prompts_you_to_generate_a_maze(self):
+        self.page.route("**/api/levels/latest", lambda route: route.fulfill(json={"level": None}))
+        self.page.goto(BASE)
+        expect(self.page.get_by_role("heading", name="No maze yet")).to_be_visible()
+        expect(self.page.locator("#layout")).to_be_hidden()
+        expect(self.page.locator("#approved")).to_be_hidden()
+        self.page.get_by_role("link", name="Open the level designer").click()
+        expect(self.page).to_have_url(f"{BASE}/designer")
+
+    def test_unavailable_lab_explains_why_nothing_can_be_played(self):
+        detail = "PostgreSQL is unavailable. Start the lab database or set LAB_DATABASE_URL."
+        self.page.route("**/api/levels/latest", lambda route: route.fulfill(status=503, json={"detail": detail}))
+        self.page.goto(BASE)
+        expect(self.page.get_by_role("heading", name="No maze to play")).to_be_visible()
+        expect(self.page.locator("#empty-text")).to_have_text(detail)
+        expect(self.page.locator("#layout")).to_be_hidden()
+
+    def test_a_newer_approval_replaces_the_maze_you_play(self):
+        first = publish(self.api)
+        self.page.goto(BASE)
+        expect(self.page.locator("#approved-version")).to_have_text("Approved v002")
+        expect(self.page.get_by_role("link", name="Open its run")).to_have_attribute("href", f"/designer?run={first}")
+        second = publish(self.api, "first-pass")
+        self.page.reload()
+        expect(self.page.locator("#approved-version")).to_have_text("Approved v001")
+        expect(self.page.get_by_role("link", name="Open its run")).to_have_attribute("href", f"/designer?run={second}")
+        expect(self.page.locator("#status")).to_have_text("Reach the flag to finish.")
 
     def test_repaired_crossing_blocks_bypass_and_key_route_wins(self):
-        self.page.get_by_text("Key required", exact=True).click()
+        self.play(self.repaired)
         for direction in ("right", "down", "down", "right"):
             self.page.get_by_role("button", name=f"Move {direction}").click()
         expect(self.page.locator("#status")).to_have_text("That move is blocked.")
         expect(self.page.locator("#moves")).to_have_text("03")
-        self.solve()
+        expect(self.page.locator("#reachable")).to_be_hidden()
+        self.show_solution()
+        expect(self.page.locator("#solution-label")).to_have_text("Hide solution")
         expect(self.page.locator("#reachable")).to_have_text("Yes")
         expect(self.page.locator("#keyless")).to_have_text("No")
+        expect(self.page.get_by_role("button", name="Replay keyless route")).to_have_count(0)
         self.page.get_by_role("button", name="Replay key route").click()
         expect(self.page.locator("#status")).to_have_text("Exit reached with the key.")
         expect(self.page.locator("#inventory")).to_have_text("Collected")
         expect(self.page.locator("#moves")).to_have_text("08")
+        self.page.locator("#solution summary").click()
+        expect(self.page.locator("#solution-label")).to_have_text("Show solution")
+        expect(self.page.locator("#reachable")).to_be_hidden()
 
-    def test_switching_fixture_during_replay_discards_previous_game(self):
-        self.solve()
-        self.page.get_by_role("button", name="Replay keyless route").click()
+    def test_reset_during_replay_discards_the_replay(self):
+        self.play(self.repaired)
+        self.show_solution()
+        self.page.get_by_role("button", name="Replay key route").click()
         expect(self.page.locator("#moves")).to_have_text("01")
-        self.page.get_by_text("Unreachable exit", exact=True).click()
-        self.solve()
-        expect(self.page.locator("#reachable")).to_have_text("No")
-        expect(self.page.locator("#keyless")).to_have_text("No")
-        expect(self.page.locator("#verdict")).to_contain_text("Search exhausted")
-        expect(self.page.get_by_role("button", name="Replay", exact=False)).to_have_count(0)
+        self.page.get_by_role("button", name="Reset").click()
         expect(self.page.locator("#moves")).to_have_text("00")
-
-    def test_reselecting_fixture_ignores_a_delayed_solve_from_its_first_visit(self):
-        delayed = []
-        self.page.route("**/api/fixtures/bypass/solve", lambda route: delayed.append(route))
-        with self.page.expect_request("**/api/fixtures/bypass/solve"):
-            self.page.get_by_role("button", name="Solve puzzle").click()
-        self.page.get_by_text("Key required", exact=True).click()
-        self.page.get_by_text("Door bypass", exact=True).click()
-        route = delayed.pop()
-        with self.page.expect_request_finished():
-            route.fulfill(response=route.fetch())
-        self.page.wait_for_load_state("networkidle")
-        expect(self.page.locator("#evidence")).to_be_hidden()
-        expect(self.page.locator("#keyless")).to_have_text("Unchecked")
+        self.page.wait_for_timeout(800)  # Longer than several replay steps.
+        expect(self.page.locator("#moves")).to_have_text("00")
+        expect(self.page.locator("#status")).to_have_text("Reach the flag to finish.")
+        self.page.keyboard.press("ArrowUp")
+        expect(self.page.locator("#moves")).to_have_text("01")
 
     def test_narrow_screen_and_how_to_play(self):
         self.page.set_viewport_size({"width": 360, "height": 780})
+        self.play(self.repaired)
         self.assertLessEqual(self.page.locator("body").evaluate("(e) => e.scrollWidth"), 360)
+        self.assertEqual(self.page.locator(".topbar").bounding_box()["height"], 60)
         self.page.get_by_role("button", name="How to play").click()
         expect(self.page.get_by_role("dialog")).to_be_visible()
         self.page.keyboard.press("ArrowRight")
@@ -146,8 +188,8 @@ class WorkbenchTests(unittest.TestCase):
         self.page.get_by_role("button", name="Move right").click()
         expect(self.page.locator("#moves")).to_have_text("01")
         expect(self.page.locator("#map")).to_be_in_viewport(ratio=1)
-        self.solve()
-        self.page.get_by_role("button", name="Replay keyless route").click()
+        self.show_solution()
+        self.page.get_by_role("button", name="Replay key route").click()
         expect(self.page.locator("#map")).to_be_in_viewport(ratio=1)
 
     @unittest.skipUnless(os.getenv("LAB_REVIEW_SERVICES"), "Requires the Step 3 services and one billed embedding")

@@ -4,17 +4,19 @@ const $ = (id) => document.getElementById(id);
 const arrows = { up: "↑", right: "→", down: "↓", left: "←" };
 const arrowKeys = { ArrowUp: "up", ArrowRight: "right", ArrowDown: "down", ArrowLeft: "left" };
 const pad = document.querySelectorAll("[data-direction]");
-let fixture, player, won, replaying;
+let level, player, won, replaying, solving;
 let steps = 0;
 let generation = 0;
-let fixtureSelection = 0;
 let pendingMoves = Promise.resolve();
 const trail = new Set();
 
 async function json(url, options) {
   const response = await fetch(url, options);
-  if (!response.ok) throw new Error("The local server could not complete the request.");
-  return response.json();
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(typeof body.detail === "string" ? body.detail : "The local server could not complete the request.");
+  }
+  return body;
 }
 
 function coordinate(label) {
@@ -28,7 +30,7 @@ function renderBoard() {
   const map = $("map");
   map.replaceChildren(coordinate(""));
   for (let col = 1; col <= 5; col++) map.append(coordinate(col));
-  fixture.rows.forEach((row, r) => {
+  level.rows.forEach((row, r) => {
     map.append(coordinate(r + 1));
     [...row].forEach((tile, c) => {
       const cell = document.createElement("span");
@@ -41,18 +43,18 @@ function renderBoard() {
       map.append(cell);
     });
   });
-  map.setAttribute("aria-label", fixture.name + ". Player at row " + (player.row + 1) +
-    ", column " + (player.col + 1) + ". Grid rows: " + fixture.rows.join(", "));
+  map.setAttribute("aria-label", level.name + ". Player at row " + (player.row + 1) +
+    ", column " + (player.col + 1) + ". Grid rows: " + level.rows.join(", "));
   $("moves").textContent = String(steps).padStart(2, "0");
   $("inventory").textContent = player.has_key ? "Collected" : "Empty";
   pad.forEach(button => { button.disabled = won || replaying; });
 }
 
 function reset() {
-  if (!fixture) return;
+  if (!level) return;
   generation++;
   pendingMoves = Promise.resolve();
-  player = fixture.start;
+  player = level.start;
   steps = 0;
   won = replaying = false;
   trail.clear();
@@ -60,23 +62,10 @@ function reset() {
   renderBoard();
 }
 
-function choose(level) {
-  fixtureSelection++;
-  fixture = level;
-  $("evidence").hidden = true;
-  $("routes").replaceChildren();
-  $("solve").disabled = false;
-  for (const id of ["reachable", "keyless"]) {
-    $(id).textContent = "Unchecked";
-    $(id).className = "";
-  }
-  reset();
-}
-
 async function step(direction, version) {
   if (generation !== version || won) return;
   const before = player;
-  const result = await json(fixture.moveUrl, {
+  const result = await json(level.moveUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...player, direction }),
@@ -97,7 +86,7 @@ async function step(direction, version) {
 }
 
 function manualMove(direction) {
-  if (!fixture || replaying || won) return;
+  if (!level || replaying || won) return;
   $("map").scrollIntoView({ block: "nearest" });
   const version = generation;
   pendingMoves = pendingMoves.then(() => step(direction, version)).catch(error => {
@@ -155,29 +144,32 @@ function addRoute(label, route) {
   $("routes").append(row);
 }
 
-$("solve").onclick = async () => {
-  if (!fixture) return;
-  const selection = fixtureSelection;
-  $("solve").disabled = true;
+async function solveLevel() {
+  solving = true;
+  $("verdict").textContent = "Searching every reachable position…";
   try {
-    const report = await json(fixture.solveUrl);
-    if (selection !== fixtureSelection) return;
+    const report = await json(level.solveUrl);
     displayCheck("reachable", report.exit_reachable, report.exit_reachable);
     displayCheck("keyless", report.keyless_exit_reachable, !report.keyless_exit_reachable);
     let verdict = "Every winning route collects the key.";
     if (report.keyless_exit_reachable) verdict = "The door can be bypassed.";
     if (!report.exit_reachable) verdict = "Search exhausted. No winning route exists.";
-    $("evidence").hidden = false;
     $("verdict").textContent = verdict + " " + report.visited_states + " states visited.";
     $("routes").replaceChildren();
     addRoute("Keyless route", report.keyless_route);
     addRoute("Key route", report.key_route);
   } catch (error) {
-    if (selection === fixtureSelection) $("status").textContent = error.message;
-  } finally {
-    if (selection === fixtureSelection) $("solve").disabled = false;
+    // Opening the solution again retries the search.
+    solving = false;
+    $("verdict").textContent = error.message;
   }
-};
+}
+
+$("solution").addEventListener("toggle", () => {
+  const open = $("solution").open;
+  $("solution-label").textContent = open ? "Hide solution" : "Show solution";
+  if (open && !solving) solveLevel();
+});
 
 pad.forEach(button => { button.onclick = () => manualMove(button.dataset.direction); });
 document.addEventListener("keydown", event => {
@@ -190,45 +182,36 @@ $("reset").onclick = reset;
 $("help").onclick = () => $("instructions").showModal();
 document.querySelectorAll("[data-icon]").forEach(item => item.prepend(sprite(item.dataset.icon)));
 
-async function playApproved(runId) {
-  const base = "/api/runs/" + encodeURIComponent(runId);
-  const response = await fetch(base + "/level");
-  const level = await response.json();
-  if (!response.ok) throw new Error(typeof level.detail === "string" ? level.detail : "This run has no approved level.");
-  document.querySelector(".picker").hidden = true;
-  $("intro").textContent = "Play the draft you approved. Can you reach the exit without the key?";
+function play(approved, intro) {
+  const base = "/api/runs/" + encodeURIComponent(approved.run_id);
+  $("intro").textContent = intro;
   $("approved").hidden = false;
-  $("approved-version").textContent = "Approved " + level.version;
-  $("approved-digest").textContent = "SHA-256 " + level.sha256;
-  $("approved-run").href = "/designer?run=" + level.run_id;
-  document.title = "Approved " + level.version + " · Puzzle Agent Lab";
+  $("approved-version").textContent = "Approved " + approved.version;
+  $("approved-digest").textContent = "SHA-256 " + approved.sha256;
+  $("approved-run").href = "/designer?run=" + approved.run_id;
+  document.title = "Approved " + approved.version + " · Puzzle Agent Lab";
+  level = { ...approved, name: "Approved " + approved.version, moveUrl: base + "/move", solveUrl: base + "/solve" };
+  $("layout").hidden = false;
   $("map").tabIndex = 0;
-  choose({ ...level, id: level.run_id, name: "Approved " + level.version, moveUrl: base + "/move", solveUrl: base + "/solve" });
+  reset();
+}
+
+function showEmpty(title, text) {
+  $("intro").textContent = "Play the mazes the AI designer creates.";
+  $("empty-title").textContent = title;
+  if (text) $("empty-text").textContent = text;
+  $("empty").hidden = false;
 }
 
 async function init() {
   const runId = new URLSearchParams(location.search).get("run");
-  if (runId) return playApproved(runId);
-  const levels = (await json("/api/fixtures")).map(level => ({
-    ...level, moveUrl: "/api/fixtures/" + level.id + "/move", solveUrl: "/api/fixtures/" + level.id + "/solve",
-  }));
-  for (const level of levels) {
-    const label = document.createElement("label");
-    label.className = "choice";
-    const radio = document.createElement("input");
-    radio.type = "radio";
-    radio.name = "fixture";
-    radio.checked = level === levels[0];
-    radio.onchange = () => choose(level);
-    // A pointer selection returns keyboard play to the board. Radios keep native arrow navigation.
-    label.addEventListener("pointerup", () => setTimeout(() => $("map").focus(), 0));
-    const name = document.createElement("span");
-    name.textContent = level.name;
-    label.append(radio, name);
-    $("fixtures").append(label);
+  if (runId) {
+    const approved = await json("/api/runs/" + encodeURIComponent(runId) + "/level");
+    return play(approved, "Play the draft you approved in this run. Collect the key, pass the door and reach the exit.");
   }
-  $("map").tabIndex = 0;
-  choose(levels[0]);
+  const { level: latest } = await json("/api/levels/latest");
+  if (!latest) return showEmpty("No maze yet");
+  play(latest, "Play the latest maze the AI designed and you approved. Collect the key, pass the door and reach the exit.");
 }
 
-init().catch(error => { $("status").textContent = error.message; });
+init().catch(error => showEmpty("No maze to play", error.message));

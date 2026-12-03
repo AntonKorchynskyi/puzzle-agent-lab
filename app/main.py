@@ -1,4 +1,3 @@
-import json
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -17,19 +16,13 @@ from .settings import ROOT, MissingAPIKey, live_model
 
 
 WEB = Path(__file__).resolve().parent / "web"
-FIXTURES = WEB.parents[1] / "fixtures"
-levels = {}
-for path in sorted(FIXTURES.glob("*.json")):
-    fixture = json.loads(path.read_text(encoding="utf-8"))
-    levels[path.stem] = (fixture["name"], Grid(tuple(fixture["rows"])))
-
 log = logging.getLogger(__name__)
 _runner = None
 _runner_lock = Lock()
 
 
 def get_runner():
-    """Connect to PostgreSQL on first use, so fixture play works without a database."""
+    """Connect to PostgreSQL on first use, so the pages load without a database."""
     global _runner
     from .storage.database import DatabaseUnavailable, get_storage
     from .workflow.graph import Runner
@@ -73,28 +66,9 @@ class MoveRequest(BaseModel):
     direction: Direction
 
 
-def get_grid(fixture_id: str) -> Grid:
-    if fixture_id not in levels:
-        raise HTTPException(404, "Unknown fixture")
-    return levels[fixture_id][1]
-
-
 @app.get("/")
 def workbench():
     return FileResponse(WEB / "index.html")
-
-
-@app.get("/api/fixtures")
-def fixtures():
-    return [
-        {"id": fixture_id, "name": name, "rows": grid.rows, "start": grid.start}
-        for fixture_id, (name, grid) in levels.items()
-    ]
-
-
-@app.post("/api/fixtures/{fixture_id}/move")
-def play_move(fixture_id: str, request: MoveRequest):
-    return play(get_grid(fixture_id), request)
 
 
 def play(grid: Grid, request: MoveRequest):
@@ -104,11 +78,6 @@ def play(grid: Grid, request: MoveRequest):
         raise HTTPException(422, "Invalid player state for this tile")
     next_state = move(grid, state, request.direction)
     return {"state": next_state, "moved": next_state != state, "won": grid.at_exit(next_state)}
-
-
-@app.get("/api/fixtures/{fixture_id}/solve")
-def solve_fixture(fixture_id: str) -> Report:
-    return solve(get_grid(fixture_id))
 
 
 class DesignRequest(BaseModel):
@@ -184,6 +153,9 @@ def resume(run_id: UUID):
     return {"run_id": run_id.hex}
 
 
+TAMPERED = "The approved draft no longer matches its published digest."
+
+
 def published_grid(run_id: UUID) -> tuple[dict, Grid]:
     from .workflow.publication import published_level
 
@@ -193,14 +165,30 @@ def published_grid(run_id: UUID) -> tuple[dict, Grid]:
     except LookupError as error:
         raise HTTPException(404, str(error)) from None
     except (ValueError, OSError):
-        raise HTTPException(409, "The approved draft no longer matches its published digest.") from None
+        raise HTTPException(409, TAMPERED) from None
     return level, Grid(level["rows"])
+
+
+def playable(level: dict) -> dict:
+    return {**level, "start": Grid(level["rows"]).start}
+
+
+@app.get("/api/levels/latest")
+def latest():
+    """The most recently approved maze, or null before any run has been approved."""
+    from .workflow.publication import latest_level
+
+    runner = get_runner()
+    try:
+        level = latest_level(runner.records, runner.root)
+    except (ValueError, OSError):
+        raise HTTPException(409, TAMPERED) from None
+    return {"level": playable(level) if level else None}
 
 
 @app.get("/api/runs/{run_id}/level")
 def published(run_id: UUID):
-    level, grid = published_grid(run_id)
-    return {**level, "start": grid.start}
+    return playable(published_grid(run_id)[0])
 
 
 @app.post("/api/runs/{run_id}/move")

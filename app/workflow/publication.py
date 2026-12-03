@@ -111,3 +111,19 @@ def published_level(pool, run_path, run_id: str) -> dict:
         raise LookupError("This run has no approved draft to play.")
     rows = read_draft(run_path, published["version"], published["sha256"])
     return {"run_id": run_id, "version": published["version"], "sha256": published["sha256"], "rows": rows}
+
+
+def latest_level(pool, root) -> dict | None:
+    """The most recently approved draft whose run lives under this workspace root, or None.
+
+    Approving a newer draft replaces the one the play page shows. Runs from another workspace
+    root can share the database, so they are skipped, as in Runner.recover().
+    """
+    with pool.connection() as db:
+        rows = db.execute(
+            "SELECT run_id FROM lab.publications ORDER BY published_at DESC, run_id DESC",
+        ).fetchall()
+    for row in rows:
+        if (root / row["run_id"]).is_dir():
+            return published_level(pool, root / row["run_id"], row["run_id"])
+    return None
