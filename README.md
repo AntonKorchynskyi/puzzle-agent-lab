@@ -1,8 +1,8 @@
 # Puzzle Agent Lab
 
-**Status: All five steps are implemented.** Play the fixtures, follow a designer run through rule retrieval and a separate reviewer's playtest, then approve, change, or reject the draft and play exactly what you approved. Each run's timeline shows its calls, durations, token usage, and estimated cost. Start everything with Docker Compose, or run the services one by one as each step below describes. Fixture play works offline.
+**Status: All five steps are implemented.** Follow a designer run through rule retrieval and a separate reviewer's playtest, then approve, change, or reject the draft. The play page always shows the latest maze you approved. Each run's timeline shows its calls, durations, token usage, and estimated cost. Start everything with Docker Compose, or run the services one by one as each step below describes. The scripted demos work without an OpenAI key.
 
-## Play Step 1
+## Play a maze
 
 From the repository root in PowerShell, create a virtual environment, install the runtime dependencies, and start FastAPI. These commands were checked with Python 3.14 on Windows.
 
@@ -12,11 +12,17 @@ python -m venv .venv
 .\.venv\Scripts\python -m uvicorn app.main:app
 ```
 
-Open [the local workbench](http://127.0.0.1:8000). Choose **Door bypass**, click **Solve puzzle**, then replay the **keyless route**. Press **Reset** and try the same eight moves yourself: → ↓ ↓ → → ↑ ↑ →. Now choose **Key required**. The wall at row 5, column 3 blocks the crossing, but ↑ ↑ → ↓ ↓ → → → still wins with the key. In **Unreachable exit**, the search visits 20 states and finds no winning route.
+Open [the play page](http://127.0.0.1:8000). It only shows mazes that the AI designer made and you approved, so a fresh install shows **No maze yet** with a link to the level designer.
 
-![The solver's keyless route crossing the bottom row, with the player at the exit after eight moves and the inventory still empty.](docs/images/workbench.png)
+![The play page before any maze is approved: No maze yet, with a button that opens the level designer.](docs/images/play-empty.png)
 
-Read [the movement rules](app/game/rules.py) first, then [the breadth-first solver](app/game/solver.py). The manual controls and replay both use the same move endpoint. The solver calls that same Python movement function and remembers whether each visited position was reached with the key.
+[Start the lab database](#start-the-lab-database), run a designer demo, approve its draft, and reload the play page. It shows the most recently approved maze with its version and digest. To play a different maze, generate and approve a new one. It replaces the previous maze here. An older approval stays playable through its run's **Play approved level** link.
+
+Move with the arrow keys or the buttons. If you get stuck, open **Show solution** to see the solver's two checks and replay the winning route.
+
+![The repaired v002 after replaying its key route: Exit reachable Yes, Keyless exit reachable No, and the player at the exit with the key after eight moves.](docs/images/workbench.png)
+
+Read [the movement rules](app/game/rules.py) first, then [the breadth-first solver](app/game/solver.py). The manual controls and replay both use the same move endpoint. The solver calls that same Python movement function and remembers whether each visited position was reached with the key. The three hand-written grids in `fixtures/` are a door bypass, its repair, and an unreachable exit. The scripted demos submit them as drafts, and [the solver tests](tests/test_solver.py) check them.
 
 ## Start the lab database
 
@@ -26,7 +32,7 @@ Designer runs keep their workflow checkpoints, review decisions, and publication
 docker run --name puzzle-step3-pg -d -p 127.0.0.1:55432:5432 -e POSTGRES_DB=puzzle -e POSTGRES_PASSWORD=puzzle-local -v puzzle-step3-data:/var/lib/postgresql/data pgvector/pgvector:pg17
 ```
 
-On later visits, use `docker start puzzle-step3-pg` if the container has stopped. The app creates its tables on first use. To use another PostgreSQL database with the vector extension, set `LAB_DATABASE_URL` to its connection URL. Without a database, fixture play still works and the designer reports that PostgreSQL is unavailable.
+On later visits, use `docker start puzzle-step3-pg` if the container has stopped. The app creates its tables on first use. To use another PostgreSQL database with the vector extension, set `LAB_DATABASE_URL` to its connection URL. Without a database, the play page and the designer report that PostgreSQL is unavailable.
 
 ## Watch the Step 2 designer
 
@@ -72,7 +78,7 @@ Run the scripted repair demo on any of the designer ports above. When `v002` pas
 
 ![The paused run after a restart. The Human review panel shows v002, both solver checks, the winning route, the digest, and the Approve, Request changes and Reject buttons.](docs/images/human-review.png)
 
-- **Approve** publishes exactly that version and digest. Click **Play approved level** to play it in the workbench, which reads the stored bytes and checks the digest first.
+- **Approve** publishes exactly that version and digest. Click **Play approved level** to play it. The play page at `/` also switches to it as the latest approved maze. Both read the stored bytes and check the digest first.
 - **Request changes** needs a note. The note goes to the designer, uses one revision, and the new draft needs its own playtest and approval. In the scripted demo, `v003` is the third and last draft, so another change request ends the run with **Revision limit reached**.
 - **Reject** ends the run unpublished.
 
@@ -103,7 +109,7 @@ $env:BROWSER_CHANNEL = 'msedge'
 .\.venv\Scripts\python -m unittest discover -s tests/browser -v
 ```
 
-The browser checks target port 8000 by default. To include the reviewed trace, point them at the Step 3 app with its services running. This makes one billed embedding request.
+The browser checks target port 8000 by default and need the app's database, because they publish scripted runs to play. To include the reviewed trace, point them at the Step 3 app with its services running. This makes one billed embedding request.
 
 ```powershell
 $env:LAB_URL = 'http://127.0.0.1:8011'
@@ -112,7 +118,7 @@ $env:LAB_REVIEW_SERVICES = '1'
 
 ## Run the whole lab with Docker Compose
 
-Step 5 packages the app and designer, the A2A reviewer, the MCP tools, and PostgreSQL with pgvector. Start Docker Desktop. From a fresh checkout, optionally create a `.env` file in the repository root containing `OPENAI_KEY=` followed by your key. Without a key, fixture play and the scripted demos work, while rule search and live runs report the missing setting. Start the stack from the repository root.
+Step 5 packages the app and designer, the A2A reviewer, the MCP tools, and PostgreSQL with pgvector. Start Docker Desktop. From a fresh checkout, optionally create a `.env` file in the repository root containing `OPENAI_KEY=` followed by your key. Without a key, the scripted demos work and their approved mazes are playable, while rule search and live runs report the missing setting. Start the stack from the repository root.
 
 ```powershell
 docker compose up --build -d
@@ -157,7 +163,7 @@ Run the unit and integration tests inside the app container, against the stack's
 docker compose exec -e PUZZLE_TEST_DATABASE_URL=postgresql://postgres:puzzle-local@db:5432/puzzle -e PUZZLE_TEST_SERVICE_URL=http://localhost:8000 app python -m unittest discover -s tests
 ```
 
-Run the end-to-end and browser checks from the host with the setup from Step 1 and Playwright from the checks above. `LAB_E2E_REVIEWED=1` sends the demos through rule search and the reviewer, and `LAB_E2E_LIVE=1` adds a billed live run. Both need a key.
+Run the end-to-end and browser checks from the host with the setup from [Play a maze](#play-a-maze) and Playwright from the checks above. `LAB_E2E_REVIEWED=1` sends the demos through rule search and the reviewer, and `LAB_E2E_LIVE=1` adds a billed live run. Both need a key.
 
 ```powershell
 $env:LAB_E2E_URL = 'http://127.0.0.1:8000'
@@ -182,7 +188,7 @@ Puzzle Agent Lab turns that request into a playable 5×5 puzzle. The interesting
 | Request and plan | Submit the sentence above. Open the designer's plan and the game rule it retrieved about collecting the key. |
 | Run timeline | Select draft `v001` and replay the reviewer's bypass (→ ↓ ↓ → → ↑ ↑ →). Compare it with `v002`, where a wall closes the gap. |
 | Review | Inspect the new grid and both solver checks. Approve, request changes with a note, or reject. You can close the app during this pause and resume the same run. |
-| Play | Move one square at a time, collect the key, walk through the door, and reach the exit. The play view identifies the version you approved. |
+| Play | Move one square at a time, collect the key, walk through the door, and reach the exit. The play page shows the latest maze you approved and identifies its version. |
 
 ## Where it runs
 
@@ -194,7 +200,7 @@ The backend reads `OPENAI_KEY` explicitly for live model calls and rule embeddin
 
 | Step | What you'll be able to try |
 | --- | --- |
-| 1. Play and solve | Play three hand-written fixtures. Replay a winning route, inspect an unreachable exit, and follow a route that wins without the key. |
+| 1. Play and solve | Move through a maze with the same rules the solver uses. Replay the solver's winning route and see why it proves every win needs the key. |
 | 2. Watch the designer | Follow a Deep Agents designer from plan to draft, local solver call, result, and next action. Read the files it leaves in the run workspace. |
 | 3. Follow a review | Trace a retrieved rule, an A2A assignment to a separate reviewer, and its MCP solver call back to the same draft. |
 | 4. Decide what ships | Resume a paused LangGraph run, make a review decision, and play the exact approved draft. See what happens when the two revisions run out. |

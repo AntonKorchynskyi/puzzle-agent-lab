@@ -77,7 +77,7 @@ Every generated level uses this same puzzle contract. The review screen lists th
 | Layer | Framework capability | Decision in this lab's Python code |
 | --- | --- | --- |
 | FastAPI and browser | HTTP routes, validation, and a small served page | Submit a request, inspect artifacts and events, handle review, validate play moves. |
-| OpenAI and LangChain | Chat and embedding clients, tool schemas, model/tool messages and callbacks | Load local `.env`, explicitly read `OPENAI_KEY`, and pass it to both clients. Choose models through `OPENAI_CHAT_MODEL` and `OPENAI_EMBEDDING_MODEL`. Initialize clients only for AI operations so fixture play works without a key. |
+| OpenAI and LangChain | Chat and embedding clients, tool schemas, model/tool messages and callbacks | Load local `.env`, explicitly read `OPENAI_KEY`, and pass it to both clients. Choose models through `OPENAI_CHAT_MODEL` and `OPENAI_EMBEDDING_MODEL`. Initialize clients only for AI operations so the pages and scripted demos work without a key. |
 | Deep Agents | Tool-calling loop, planning tools, workspace backend, and delegation | Enable planning, root the workspace in this run, freeze submitted drafts, and wire the review delegate to A2A. The designer prompt asks for a plan, cited rules, a grid, and an evidence-based revision. [Deep Agents capabilities](https://docs.langchain.com/oss/python/deepagents/overview) |
 | A2A reviewer and MCP server | A2A carries assignments and result artifacts. MCP exposes typed tool calls. | The separate reviewer prompt asks for a solver call and a verdict with witnesses. Its tools read the identified draft. Python runs the checks and validates the evidence before routing. |
 | LangGraph | State graph, conditional edges, checkpoints, interrupts, and resume | Define the design, playtest, review, and publish nodes. Gate each revision and decision on the current version and remaining budget. |
@@ -104,7 +104,7 @@ These paths describe the intended implementation. To follow one future run in co
 
 ```text
 app/
-  main.py                 FastAPI routes for runs, review, fixtures, and play
+  main.py                 FastAPI routes for runs, review, and the latest approved level
   settings.py             Local environment and model selection
   web/                    Browser page, controls, grid, and timeline
   game/
@@ -124,7 +124,7 @@ app/
   storage/                PostgreSQL queries, migrations, checkpointer setup
   telemetry.py            Local events, usage, and cost estimates
 rulebook/                 Authored game rules
-fixtures/                 valid.json, unreachable.json, bypass.json
+fixtures/                 valid.json, unreachable.json, bypass.json for demos and tests
 tests/                    Unit, protocol, workflow, and browser checks
 workspaces/               Local runtime files, excluded from Git
 Dockerfile                Python service image

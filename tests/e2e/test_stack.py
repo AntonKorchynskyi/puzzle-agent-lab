@@ -47,6 +47,8 @@ class StackTests(unittest.TestCase):
         level = self.api.get(f"/api/runs/{run['run_id']}/level").json()
         self.assertEqual((level["version"], level["sha256"]), (review["version"], review["sha256"]))
         self.assertEqual(done["publication"]["sha256"], review["sha256"])
+        latest = self.api.get("/api/levels/latest").json()["level"]
+        self.assertEqual((latest["run_id"], latest["sha256"]), (run["run_id"], review["sha256"]))
         return done
 
     def assert_trace(self, run):
@@ -67,14 +69,17 @@ class StackTests(unittest.TestCase):
         """Each version's solver evidence, from the local solver or the reviewer's MCP call."""
         return {e["result"]["version"]: e["result"] for e in run["events"] if e["action"] in ("solve_level", "review_tool")}
 
-    def test_fixture_play_and_solve(self):
-        report = self.api.get("/api/fixtures/bypass/solve").json()
-        self.assertEqual(report["keyless_route"], ["right", "down", "down", "right", "right", "up", "up", "right"])
-        state = next(level for level in self.api.get("/api/fixtures").json() if level["id"] == "bypass")["start"]
-        for direction in report["keyless_route"]:
-            result = self.api.post("/api/fixtures/bypass/move", json={**state, "direction": direction}).json()
+    def test_the_play_page_serves_the_latest_approval(self):
+        run = self.approve_and_play(self.run_until(self.start(script="first-pass"), "awaiting_review"))
+        level = self.api.get("/api/levels/latest").json()["level"]
+        report = self.api.get(f"/api/runs/{run['run_id']}/solve").json()
+        state = level["start"]
+        for direction in report["key_route"]:
+            result = self.api.post(f"/api/runs/{run['run_id']}/move", json={**state, "direction": direction}).json()
             state = result["state"]
-        self.assertEqual((result["won"], state["has_key"]), (True, False))
+        self.assertEqual((result["won"], state["has_key"]), (True, True))
+        self.assertIsNone(report["keyless_route"])
+        self.assertEqual(self.api.get("/api/fixtures").status_code, 404)
 
     def test_first_pass_demo_publishes_its_first_draft(self):
         run = self.run_until(self.start(script="first-pass"), "awaiting_review")

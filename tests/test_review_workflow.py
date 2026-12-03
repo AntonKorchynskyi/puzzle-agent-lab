@@ -1,7 +1,10 @@
 """The Step 4 workflow through the real graph, checkpointer and application tables."""
 
 import hashlib
+import json
+import tempfile
 import time
+from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -12,6 +15,7 @@ from app import main
 from app.agents import designer
 from app.storage.database import Storage
 from app.workflow import publication
+from app.workflow.graph import Runner
 from app.workflow.publication import ConflictingDecision, Decision, StaleDecision
 from tests.workflow_support import DATABASE_URL, WorkflowCase, requires_database
 
@@ -139,6 +143,31 @@ class ReviewWorkflowTests(WorkflowCase):
             publication.publish(self.storage.records, run_id, "v001", read_sha(self.root / run_id, "v001"))
         self.assertEqual(self.publications(run_id), 1)
 
+    def test_the_latest_approval_is_the_level_to_play(self):
+        latest = lambda root=self.root: publication.latest_level(self.storage.records, root)
+        self.assertIsNone(latest())
+        rejected = self.start()
+        self.decide(rejected, "reject")
+        self.assertIsNone(latest())
+        first = self.start()
+        self.decide(first, "approve")
+        self.assertEqual((latest()["run_id"], latest()["version"]), (first, "v002"))
+        second = self.start("first-pass")
+        self.decide(second, "approve")
+        level = latest()
+        self.assertEqual((level["run_id"], level["version"]), (second, "v001"))
+        self.assertEqual(level["rows"], read_rows(self.root / second, "v001"))
+        # Another workspace root shares the database. Its approvals are not this lab's level.
+        other_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(other_dir.cleanup)
+        other_root = Path(other_dir.name)
+        other = Runner(self.storage, other_root)
+        self.addCleanup(other.shutdown)
+        elsewhere = self.start(runner=other)
+        self.decide(elsewhere, "approve", runner=other)
+        self.assertEqual(latest()["run_id"], second)
+        self.assertEqual(latest(other_root)["run_id"], elsewhere)
+
     def test_a_stopped_run_resumes_from_its_checkpoint(self):
         from app.workflow import graph
 
@@ -213,6 +242,21 @@ class ReviewApiTests(WorkflowCase):
         (self.root / run_id / "drafts" / f"{review['version']}.json").write_text('{"rows": []}')
         self.assertEqual(self.client.get(f"/api/runs/{run_id}/level").status_code, 409)
 
+    def test_the_play_page_level_is_the_latest_approval(self):
+        self.assertEqual(self.client.get("/api/levels/latest").json(), {"level": None})
+        run_id = self.start()
+        review = self.runner.view(run_id)["review"]
+        self.assertEqual(self.client.get("/api/levels/latest").json(), {"level": None})
+        self.decide(run_id, "approve")
+        level = self.client.get("/api/levels/latest").json()["level"]
+        self.assertEqual((level["run_id"], level["version"], level["sha256"], level["rows"]),
+                         (run_id, review["version"], review["sha256"], list(review["rows"])))
+        self.assertEqual(level["start"], {"row": 2, "col": 0, "has_key": False})
+        (self.root / run_id / "drafts" / f"{review['version']}.json").write_text('{"rows": []}')
+        response = self.client.get("/api/levels/latest")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("no longer matches", response.json()["detail"])
+
     def test_unknown_runs_and_resume_conflicts(self):
         missing = uuid4().hex
         self.assertEqual(self.client.get(f"/api/runs/{missing}").status_code, 404)
@@ -229,3 +273,7 @@ def reference(review):
 
 def read_sha(run_path, version):
     return hashlib.sha256((run_path / "drafts" / f"{version}.json").read_bytes()).hexdigest()
+
+
+def read_rows(run_path, version):
+    return tuple(json.loads((run_path / "drafts" / f"{version}.json").read_bytes())["rows"])

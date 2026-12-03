@@ -148,9 +148,14 @@ class ApiWithoutServicesTests(unittest.TestCase):
             response = client.post("/api/runs", json={"mode": "live", "request": "Design a maze"})
             self.assertEqual(response.status_code, 422)
             self.assertIn("OPENAI_KEY", response.json()["detail"])
-            self.assertTrue(client.get("/api/fixtures/valid/solve").json()["exit_reachable"])
+            self.assertEqual(client.get("/").status_code, 200)
 
-    def test_missing_database_is_reported_and_fixture_play_still_works(self):
+    def test_fixture_endpoints_are_gone(self):
+        client = TestClient(app)
+        self.assertEqual(client.get("/api/fixtures").status_code, 404)
+        self.assertEqual(client.get("/api/fixtures/valid/solve").status_code, 404)
+
+    def test_missing_database_is_reported_and_the_play_page_still_loads(self):
         from app import main
 
         with patch.object(main, "_runner", None), \
@@ -161,5 +166,8 @@ class ApiWithoutServicesTests(unittest.TestCase):
             self.assertEqual(response.status_code, 503)
             self.assertIn("LAB_DATABASE_URL", response.json()["detail"])
             self.assertNotIn("127.0.0.1:9", response.json()["detail"])
-            self.assertEqual(client.post("/api/fixtures/valid/move", json={
-                "row": 2, "col": 0, "has_key": False, "direction": "up"}).status_code, 200)
+            latest = client.get("/api/levels/latest")
+            self.assertEqual(latest.status_code, 503)
+            self.assertIn("LAB_DATABASE_URL", latest.json()["detail"])
+            self.assertNotIn("127.0.0.1:9", latest.json()["detail"])
+            self.assertEqual(client.get("/").status_code, 200)
