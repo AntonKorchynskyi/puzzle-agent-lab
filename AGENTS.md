@@ -17,3 +17,4 @@
 - after implementing a feature, open a pr where you have at least three section unless otherwise specified. These sections are "What was changed", "Why" and "Screenshots" (if applicable).
 - you can only open a pr but never merge it yourself, human should always review and merge them themselves unless required otherwise
 - always add unit tests unless otherwise specified
+- never push changes yourself, first create a pr and wait for when human merges it
